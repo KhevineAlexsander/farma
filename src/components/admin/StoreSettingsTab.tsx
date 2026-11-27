@@ -78,7 +78,7 @@ export const StoreSettingsTab: React.FC = () => {
     heroSubtitle: storeSettings.heroSubtitle || 'Importação direta com pureza molecular superior a 99%, cadeia de frio rigorosa (2°C a 8°C) e laudo analítico individual por lote.',
     announcementBar: storeSettings.announcementBar || 'Envio Imediato com Cadeia Fria para Todo o Brasil | Cupom PEPTIDE10 para 10% OFF',
     checkoutNotice: storeSettings.checkoutNotice || 'Finalize sua compra e envie o resumo detalhado direto para nosso WhatsApp oficial para liberação imediata!',
-    deliveryFee: storeSettings.deliveryFee ?? 30.00,
+    deliveryFee: storeSettings.deliveryFee ?? 0.00,
     pickupEnabled: storeSettings.pickupEnabled ?? true,
     pickupAddress: storeSettings.pickupAddress || 'Av. Paulista, 1842 - Conjunto 114 (Edifício Horizon), Bela Vista, São Paulo - SP',
     pickupEstimatedTime: storeSettings.pickupEstimatedTime || 'Pronto em 2 horas úteis (Seg a Sex das 09h às 18h)',

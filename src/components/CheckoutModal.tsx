@@ -95,7 +95,7 @@ export const CheckoutModal: React.FC = () => {
 
   // 7-Day Automatic Coupon & Shipping calculations
   const activeBenefit = getClientActiveBenefit(currentUser);
-  const baseDeliveryFee = typeof deliveryFee === 'number' ? deliveryFee : 30.00;
+  const baseDeliveryFee = typeof deliveryFee === 'number' ? deliveryFee : 0;
   const effectiveShipping = shippingMethod === 'retirada' || activeBenefit.isActive ? 0 : baseDeliveryFee;
 
   const subtotal = Number((cartTotal || 0).toFixed(2));
@@ -746,10 +746,12 @@ Por favor, confirme os dados do pedido ${order.orderNumber} para liberação e e
 
                 <div className="flex justify-between items-center">
                   <span>Taxa de Importação / Envio</span>
-                  {activeBenefit.isActive ? (
+                  {activeBenefit.isActive || effectiveShipping === 0 ? (
                     <div className="flex items-center gap-1.5 font-bold">
-                      <span className="text-slate-400 line-through text-[11px]">R$ {baseDeliveryFee.toFixed(2).replace('.', ',')}</span>
-                      <span className="text-emerald-600">ZERO (Cupom 7 Dias)</span>
+                      {baseDeliveryFee > 0 && (
+                        <span className="text-slate-400 line-through text-[11px]">R$ {baseDeliveryFee.toFixed(2).replace('.', ',')}</span>
+                      )}
+                      <span className="text-emerald-600">{activeBenefit.isActive ? 'ZERO (Cupom 7 Dias)' : 'Grátis'}</span>
                     </div>
                   ) : (
                     <span className="font-semibold text-slate-900">

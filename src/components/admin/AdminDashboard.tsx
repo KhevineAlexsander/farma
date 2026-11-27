@@ -246,36 +246,34 @@ export const AdminDashboard: React.FC = () => {
 
             {/* Right Header Actions */}
             <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 [&>button]:whitespace-nowrap">
-              {/* Cashier & Purchases Suspension Button (Exclusivo Adm Master) */}
-              {isMasterAdmin && (
-                <button
-                  onClick={() => {
-                    setCustomSuspensionMsg(storeSettings.suspensionMessage || 'Estamos fechando o caixa no momento. Voltaremos em breve!');
-                    setCustomSuspensionTitle(storeSettings.suspensionTitle || 'Estamos Fechando o Caixa');
-                    setShowSuspensionModal(true);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border shadow-sm ${
-                    isPurchasesSuspended
-                      ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/50 shadow-amber-500/10 animate-pulse'
-                      : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                  }`}
-                  title="Clique para suspender compras ou fechar/reabrir caixa da loja"
-                >
-                  {isPurchasesSuspended ? (
-                    <>
-                      <Lock className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="hidden xl:inline">Compras Suspensas</span>
-                      <span className="xl:hidden">Caixa Fechando</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
-                      <span className="hidden xl:inline">Loja Ativa • Suspender Compras</span>
-                      <span className="xl:hidden">Suspender</span>
-                    </>
-                  )}
-                </button>
-              )}
+              {/* Cashier & Purchases Suspension Button (Disponível para todos com acesso ao painel admin) */}
+              <button
+                onClick={() => {
+                  setCustomSuspensionMsg(storeSettings.suspensionMessage || 'Estamos fechando o caixa no momento. Voltaremos em breve!');
+                  setCustomSuspensionTitle(storeSettings.suspensionTitle || 'Estamos Fechando o Caixa');
+                  setShowSuspensionModal(true);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border shadow-sm ${
+                  isPurchasesSuspended
+                    ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/50 shadow-amber-500/10 animate-pulse'
+                    : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                }`}
+                title="Clique para suspender compras ou reabrir loja / caixa"
+              >
+                {isPurchasesSuspended ? (
+                  <>
+                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="hidden xl:inline">Compras Suspensas</span>
+                    <span className="xl:hidden">Caixa Fechando</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                    <span className="hidden xl:inline">Loja Ativa • Suspender Compras</span>
+                    <span className="xl:hidden">Suspender</span>
+                  </>
+                )}
+              </button>
 
               {/* Automatic Real-Time Sync Indicator */}
               <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold shadow-xs whitespace-nowrap">

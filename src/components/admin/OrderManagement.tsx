@@ -47,6 +47,8 @@ import {
   ChevronDown,
   SlidersHorizontal,
   Printer,
+  PlayCircle,
+  PauseCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Order, OrderStatus, CartItem, Product } from '../../types';
@@ -90,6 +92,7 @@ export const OrderManagement: React.FC<OrderManagementProps> = ({
     closeCashRegister,
     cashRegisterSessions,
     moveOrderToClosedSession,
+    toggleStorePurchasesSuspension,
     isSupabaseActive,
     showToast,
   } = useApp();
@@ -1778,6 +1781,37 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
           </div>
 
           <div className="flex items-center gap-2 self-stretch sm:self-auto shrink-0 flex-wrap">
+            {/* Botão de Suspender Compras / Reabrir Loja (acessível a todos no admin) */}
+            <button
+              type="button"
+              onClick={async () => {
+                const target = !Boolean(storeSettings.purchasesSuspended);
+                await toggleStorePurchasesSuspension(
+                  target,
+                  storeSettings.suspensionMessage || 'Estamos fechando o caixa no momento. Voltaremos em breve!',
+                  storeSettings.suspensionTitle || 'Estamos Fechando o Caixa'
+                );
+              }}
+              className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer min-h-[36px] active:scale-95 ${
+                storeSettings.purchasesSuspended
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-emerald-500/20 animate-pulse'
+                  : 'bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white shadow-rose-500/20'
+              }`}
+              title={storeSettings.purchasesSuspended ? 'Reabrir a loja e liberar novas compras para os clientes' : 'Suspender temporariamente as compras na loja'}
+            >
+              {storeSettings.purchasesSuspended ? (
+                <>
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  <span>Reabrir Compras</span>
+                </>
+              ) : (
+                <>
+                  <PauseCircle className="w-3.5 h-3.5" />
+                  <span>Suspender Compras</span>
+                </>
+              )}
+            </button>
+
             <button
               onClick={() => setIsPrintActiveOrdersModalOpen(true)}
               className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-400 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md shadow-blue-500/25 cursor-pointer min-h-[36px] transition-all active:scale-95"

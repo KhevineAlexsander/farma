@@ -381,7 +381,7 @@ export const mapDBToSettings = (d: any): Partial<StoreSettings> => ({
   heroDescription: d.hero_description || undefined,
   announcementBar: d.announcement_bar,
   checkoutNotice: d.checkout_notice,
-  deliveryFee: d.delivery_fee != null ? Number(d.delivery_fee) : 35,
+  deliveryFee: d.delivery_fee != null ? Number(d.delivery_fee) : 0,
   pickupEnabled: Boolean(d.pickup_enabled),
   pickupAddress: d.pickup_address,
   pickupEstimatedTime: d.pickup_estimated_time,

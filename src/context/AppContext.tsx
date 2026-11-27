@@ -1589,13 +1589,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           ...INITIAL_SETTINGS,
           ...parsed,
-          deliveryFee: 100.00,
+          deliveryFee: typeof parsed.deliveryFee === 'number' && parsed.deliveryFee !== 100 ? parsed.deliveryFee : 0.00,
         };
       } catch {
-        return { ...INITIAL_SETTINGS, deliveryFee: 100.00 };
+        return { ...INITIAL_SETTINGS, deliveryFee: 0.00 };
       }
     }
-    return { ...INITIAL_SETTINGS, deliveryFee: 100.00 };
+    return { ...INITIAL_SETTINGS, deliveryFee: 0.00 };
   });
 
   useEffect(() => {
@@ -3141,7 +3141,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       : Number((Math.min(cartTotal, appliedCoupon.value || 0) || 0).toFixed(2))
     : 0;
 
-  const deliveryFee = 100.00;
+  const deliveryFee = typeof storeSettings.deliveryFee === 'number' && storeSettings.deliveryFee !== 100 ? storeSettings.deliveryFee : 0.00;
 
   // --- Auth & Role Switching ---
   const loginWithGoogle = async (): Promise<{ success: boolean; message?: string }> => {

@@ -32,8 +32,8 @@ export const CartDrawer: React.FC = () => {
   const isSuspended = Boolean(storeSettings.purchasesSuspended);
 
   const activeBenefit = getClientActiveBenefit(currentUser);
-  const baseDeliveryFee = typeof deliveryFee === 'number' ? deliveryFee : 30.00;
-  // If active benefit is true, shipping fee is 0!
+  const baseDeliveryFee = typeof deliveryFee === 'number' ? deliveryFee : 0;
+  // If active benefit is true or fee is 0, shipping fee is 0!
   const effectiveShipping = activeBenefit.isActive ? 0 : baseDeliveryFee;
 
   if (!isCartOpen) return null;
@@ -274,10 +274,12 @@ export const CartDrawer: React.FC = () => {
                 )}
                 <div className="flex justify-between items-center">
                   <span>Taxa de Importação / Envio</span>
-                  {activeBenefit.isActive ? (
+                  {activeBenefit.isActive || baseDeliveryFee === 0 ? (
                     <div className="flex items-center gap-1.5 font-bold">
-                      <span className="text-slate-400 line-through text-[11px]">R$ {baseDeliveryFee.toFixed(2).replace('.', ',')}</span>
-                      <span className="text-emerald-600">ZERO (Cupom 7 Dias)</span>
+                      {baseDeliveryFee > 0 && (
+                        <span className="text-slate-400 line-through text-[11px]">R$ {baseDeliveryFee.toFixed(2).replace('.', ',')}</span>
+                      )}
+                      <span className="text-emerald-600">{activeBenefit.isActive ? 'ZERO (Cupom 7 Dias)' : 'Grátis'}</span>
                     </div>
                   ) : (
                     <span className="font-semibold text-slate-800">
