@@ -43,6 +43,7 @@ import {
 } from '../../utils/productDeduplication';
 import { DatabaseBackupModal } from './DatabaseBackupModal';
 import { LabelGeneratorModal } from './LabelGeneratorModal';
+import { CatalogArtModal } from './CatalogArtModal';
 import { ReportPrintModal } from './ReportPrintModal';
 import { buildProductsReportHtml } from '../../utils/reportPrintUtils';
 import { Tags } from 'lucide-react';
@@ -87,6 +88,7 @@ export const ProductManagement: React.FC = () => {
   };
   const isMasterAdmin = currentUser?.isMaster || currentUser?.email?.toLowerCase().trim() === 'khevineoliveira@gmail.com';
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [isCatalogArtModalOpen, setIsCatalogArtModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todos');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -744,6 +746,16 @@ Hormonais & Outros,MOTS-C,10,mg,80.00`);
           >
             <Tags className="w-4 h-4 text-amber-400" aria-hidden="true" />
             <span>Etiquetas PDF</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCatalogArtModalOpen(true)}
+            className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-pink-500/20 via-purple-500/20 to-cyan-500/20 hover:from-pink-500/30 hover:to-cyan-500/30 text-pink-200 hover:text-white border border-pink-400/40 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer active:scale-95"
+            title="Gerar arte visual do catálogo atualizado com todos os produtos (com opção de editar/excluir antes de baixar)"
+          >
+            <Sparkles className="w-4 h-4 text-pink-400" aria-hidden="true" />
+            <span>Gerador de Arte</span>
           </button>
 
           <button
@@ -1767,6 +1779,14 @@ Hormonais & Outros,MOTS-C,10,mg,80.00`);
       <LabelGeneratorModal
         isOpen={isLabelModalOpen}
         onClose={() => setIsLabelModalOpen(false)}
+        products={products}
+        storeName={storeSettings?.storeName || ''}
+        showToast={showToast}
+      />
+
+      <CatalogArtModal
+        isOpen={isCatalogArtModalOpen}
+        onClose={() => setIsCatalogArtModalOpen(false)}
         products={products}
         storeName={storeSettings?.storeName || ''}
         showToast={showToast}
