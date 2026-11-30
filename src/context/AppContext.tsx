@@ -629,9 +629,8 @@ export const mergeProductsWithCatalog = (
     });
   }
 
-  // 1.5. If incoming came from remote (like Supabase) but custom products exist in localStorage,
-  // ensure we do not drop valid user-created products that haven't synced yet or aren't in Supabase.
-  if (typeof window !== 'undefined') {
+  // 1.5. Only fallback to localStorage if remote incoming was empty
+  if ((!incoming || incoming.length === 0) && typeof window !== 'undefined') {
     try {
       const storedLocal = localStorage.getItem('peptide_products');
       if (storedLocal) {
@@ -728,7 +727,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // --- Products State ---
   const [products, setProducts] = useState<Product[]>(() => {
+    const CATALOG_VERSION = '2026-11-30-65p';
     try {
+      const savedVersion = localStorage.getItem('peptide_catalog_version');
+      if (savedVersion !== CATALOG_VERSION) {
+        localStorage.setItem('peptide_catalog_version', CATALOG_VERSION);
+        localStorage.removeItem('peptide_products');
+        return mergeProductsWithCatalog(INITIAL_PRODUCTS);
+      }
       const saved = localStorage.getItem('peptide_products');
       if (saved) {
         const parsed = JSON.parse(saved);
