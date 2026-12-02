@@ -52,6 +52,10 @@ const closingDateKey = (iso?: string): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+// Identificador do caixa de um pedido fechado (id da sessão, ou o nome quando o id se perdeu)
+const orderSessionKey = (order: Order): string =>
+  order.closedSessionId || (order.closedSessionName ? `nome:${order.closedSessionName}` : 'sem-caixa');
+
 export interface ClosedOrdersTabProps {
   onReturnToOrders?: () => void;
 }
@@ -304,15 +308,54 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
     return orders.filter((o) => Boolean(o.isClosed || o.closedAt));
   }, [orders]);
 
-  // Closing date key of each order (uses its cash session's closing date, falling back to the order's closedAt)
+  // Every cash session that has closed orders. Built from the orders themselves (so caixas closed on
+  // another device still show up) and enriched with the saved session data (closedBy, notes) when present.
+  const allSessions = useMemo(() => {
+    const stored = new Map<string, CashRegisterSession>();
+    cashRegisterSessions.forEach((s) => s?.id && stored.set(s.id, s));
+
+    const map = new Map<string, CashRegisterSession>();
+    allClosedOrders.forEach((o) => {
+      const key = orderSessionKey(o);
+      let sess = map.get(key);
+      if (!sess) {
+        const saved = stored.get(key);
+        sess = {
+          id: key,
+          name: saved?.name || o.closedSessionName || (key === 'sem-caixa' ? 'Sem caixa identificado' : 'Caixa Fechado'),
+          closedAt: saved?.closedAt || o.closedAt || '',
+          closedBy: saved?.closedBy,
+          notes: saved?.notes,
+          totalOrders: 0,
+          totalRevenue: 0,
+          totalPaid: 0,
+          totalPending: 0,
+          orderIds: [],
+        };
+        map.set(key, sess);
+      }
+      const isPaid = o.status === 'Pago' || o.status === 'Entregue' || o.status === 'Enviado';
+      const isCancelled = o.status === 'Cancelado';
+      sess.totalOrders += 1;
+      sess.orderIds.push(o.id);
+      if (!isCancelled) {
+        sess.totalRevenue += Number(o.total || 0);
+        sess.totalPaid += Number((o.paidAmount !== undefined ? o.paidAmount : (isPaid ? o.total : 0)) || 0);
+        sess.totalPending += Number((o.remainingAmount !== undefined ? o.remainingAmount : (!isPaid ? o.total : 0)) || 0);
+      }
+    });
+    return Array.from(map.values());
+  }, [allClosedOrders, cashRegisterSessions]);
+
   const sessionById = useMemo(() => {
     const map = new Map<string, CashRegisterSession>();
-    cashRegisterSessions.forEach((s) => map.set(s.id, s));
+    allSessions.forEach((s) => map.set(s.id, s));
     return map;
-  }, [cashRegisterSessions]);
+  }, [allSessions]);
 
+  // Closing date key of each order (uses its cash session's closing date, falling back to the order's closedAt)
   const orderClosingDateKey = (order: Order): string => {
-    const session = order.closedSessionId ? sessionById.get(order.closedSessionId) : undefined;
+    const session = sessionById.get(orderSessionKey(order));
     return closingDateKey(session?.closedAt || order.closedAt);
   };
 
@@ -334,7 +377,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
     return allClosedOrders.filter((order) => {
       // 1. Session filter
       if (selectedSessionId !== 'all') {
-        if (order.closedSessionId !== selectedSessionId) {
+        if (orderSessionKey(order) !== selectedSessionId) {
           return false;
         }
       }
@@ -450,7 +493,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
     return allClosedOrders.filter((order) => {
       // Session filter
       if (selectedSessionId !== 'all') {
-        if (order.closedSessionId !== selectedSessionId) {
+        if (orderSessionKey(order) !== selectedSessionId) {
           return false;
         }
       }
@@ -584,7 +627,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
 
   // Cash sessions grouped by closing date (most recent first)
   const sessionsByDate = useMemo(() => {
-    const sorted = [...cashRegisterSessions].sort(
+    const sorted = [...allSessions].sort(
       (a, b) => (new Date(b.closedAt).getTime() || 0) - (new Date(a.closedAt).getTime() || 0)
     );
     const groups: { key: string; label: string; sessions: CashRegisterSession[]; totalOrders: number; totalRevenue: number }[] = [];
@@ -603,7 +646,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
       g.totalRevenue += s.totalRevenue || 0;
     });
     return groups;
-  }, [cashRegisterSessions]);
+  }, [allSessions]);
 
   const selectedDateGroup = useMemo(
     () => (selectedDateKey === 'all' ? null : sessionsByDate.find((g) => g.key === selectedDateKey) || null),
@@ -613,8 +656,8 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
   // Selected session details if a specific one is selected
   const activeSessionDetails = useMemo(() => {
     if (selectedSessionId === 'all') return null;
-    return cashRegisterSessions.find((s) => s.id === selectedSessionId) || null;
-  }, [cashRegisterSessions, selectedSessionId]);
+    return sessionById.get(selectedSessionId) || null;
+  }, [sessionById, selectedSessionId]);
 
   // Handle Export to Excel
   const handleExportExcel = () => {
@@ -837,9 +880,9 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
         >
           <FileText className="w-4 h-4 text-cyan-400" />
           <span>Relatório do Caixa</span>
-          {cashRegisterSessions.length > 0 && (
+          {allSessions.length > 0 && (
             <span className="px-1.5 py-0.2 rounded-full bg-slate-900/60 text-[10px] font-mono">
-              {cashRegisterSessions.length} {cashRegisterSessions.length === 1 ? 'caixa' : 'caixas'}
+              {allSessions.length} {allSessions.length === 1 ? 'caixa' : 'caixas'}
             </span>
           )}
         </button>
@@ -1536,7 +1579,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
               </div>
             </div>
 
-            {cashRegisterSessions.length === 0 ? (
+            {allSessions.length === 0 ? (
               <div className="p-8 text-center text-slate-400 space-y-2">
                 <p className="text-xs text-slate-500">Nenhum fechamento de caixa realizado até o momento.</p>
               </div>

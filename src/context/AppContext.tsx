@@ -1531,6 +1531,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('peptide_cash_sessions', JSON.stringify(cashRegisterSessions));
   }, [cashRegisterSessions]);
 
+  // Load cash sessions saved in Firestore (closures made on other devices/browsers) and merge by id
+  useEffect(() => {
+    getDoc(doc(db, 'settings', 'cash_sessions'))
+      .then((snap) => {
+        const remote = snap.exists() ? (snap.data()?.sessions as CashRegisterSession[] | undefined) : undefined;
+        if (!Array.isArray(remote) || remote.length === 0) return;
+        setCashRegisterSessions((prev) => {
+          const byId = new Map<string, CashRegisterSession>();
+          remote.forEach((s) => s?.id && byId.set(s.id, s));
+          prev.forEach((s) => s?.id && byId.set(s.id, s));
+          return Array.from(byId.values()).sort(
+            (a, b) => (new Date(b.closedAt).getTime() || 0) - (new Date(a.closedAt).getTime() || 0)
+          );
+        });
+      })
+      .catch(() => {});
+  }, []);
+
   // --- Financial State (Real Data connected to Firestore, starting from zero) ---
   const [financialTransactions, setFinancialTransactions] = useState<FinancialTransaction[]>(() => {
     const saved = localStorage.getItem('peptide_finances');
@@ -4859,14 +4877,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const session = cashRegisterSessions.find((s) => s.id === sessionId);
-    if (!session) {
+    // Session may be missing from the saved list (closed on another device) — fall back to the orders' own link
+    const nameKey = sessionId.startsWith('nome:') ? sessionId.slice(5) : null;
+    const belongsToSession = (o: Order) =>
+      o.closedSessionId === sessionId || (nameKey !== null && !o.closedSessionId && o.closedSessionName === nameKey);
+    if (!session && !orders.some((o) => (o.isClosed || o.closedAt) && belongsToSession(o))) {
       return { success: false, message: 'Sessão de caixa não encontrada.' };
     }
 
-    const sessionOrderIds = new Set(session.orderIds || []);
+    const sessionOrderIds = new Set([
+      ...(session?.orderIds || []),
+      ...orders.filter((o) => (o.isClosed || o.closedAt) && belongsToSession(o)).map((o) => o.id),
+    ]);
+    const sessionName = session?.name || orders.find(belongsToSession)?.closedSessionName || 'Caixa Fechado';
     const reopenedBy = currentUser?.name || 'Administrador';
     const updatedOrders = orders.map((o) => {
-      if (sessionOrderIds.has(o.id) || o.closedSessionId === sessionId) {
+      if (sessionOrderIds.has(o.id) || belongsToSession(o)) {
         return withHistory(
           o,
           {
@@ -4877,7 +4903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             closedSessionName: undefined,
           },
           reopenedBy,
-          `Caixa reaberto (${session.name})`
+          `Caixa reaberto (${sessionName})`
         );
       }
       return o;
@@ -4918,8 +4944,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('Reopen session sync note:', e);
     }
 
-    showToast(`🔓 Caixa ${session.name} reaberto com sucesso! Pedidos retornaram ao painel ativo.`);
-    return { success: true, message: `Caixa ${session.name} reaberto com sucesso!` };
+    showToast(`🔓 Caixa ${sessionName} reaberto com sucesso! Pedidos retornaram ao painel ativo.`);
+    return { success: true, message: `Caixa ${sessionName} reaberto com sucesso!` };
   };
 
   const migrateClosedOrdersToSupabase = async (): Promise<{ success: boolean; message: string }> => {
