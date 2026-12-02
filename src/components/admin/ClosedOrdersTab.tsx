@@ -34,6 +34,7 @@ import {
   Printer,
   ShieldCheck,
   Share2,
+  Trash2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { OrderHistoryTimeline } from './OrderHistoryTimeline';
@@ -54,6 +55,7 @@ export const ClosedOrdersTab: React.FC<ClosedOrdersTabProps> = ({ onReturnToOrde
     cashRegisterSessions,
     reopenOrderInActiveSession,
     reopenEntireCashSession,
+    deleteOrder,
     migrateClosedOrdersToSupabase,
     clearClosedOrderManually,
     currentUser,
@@ -94,6 +96,10 @@ export const ClosedOrdersTab: React.FC<ClosedOrdersTabProps> = ({ onReturnToOrde
   // Reopen single order modal state
   const [orderToReopen, setOrderToReopen] = useState<Order | null>(null);
   const [isReopeningOrder, setIsReopeningOrder] = useState<boolean>(false);
+
+  // Delete closed order modal state
+  const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
+  const [isDeletingOrder, setIsDeletingOrder] = useState<boolean>(false);
 
   // WhatsApp Order Summary / Relatório Modal State
   const [summaryOrder, setSummaryOrder] = useState<Order | null>(null);
@@ -550,6 +556,34 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
     return Array.from(map.values()).sort((a, b) => b.quantity - a.quantity);
   }, [filteredClosedOrders]);
 
+  // Cash sessions grouped by closing date (most recent first)
+  const sessionsByDate = useMemo(() => {
+    const toKey = (iso: string) => {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return 'sem-data';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const sorted = [...cashRegisterSessions].sort(
+      (a, b) => (new Date(b.closedAt).getTime() || 0) - (new Date(a.closedAt).getTime() || 0)
+    );
+    const groups: { key: string; label: string; sessions: CashRegisterSession[]; totalOrders: number; totalRevenue: number }[] = [];
+    sorted.forEach((s) => {
+      const key = toKey(s.closedAt);
+      let g = groups.find((x) => x.key === key);
+      if (!g) {
+        const label = key === 'sem-data'
+          ? 'Sem data de fechamento'
+          : new Date(s.closedAt).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+        g = { key, label, sessions: [], totalOrders: 0, totalRevenue: 0 };
+        groups.push(g);
+      }
+      g.sessions.push(s);
+      g.totalOrders += s.totalOrders || 0;
+      g.totalRevenue += s.totalRevenue || 0;
+    });
+    return groups;
+  }, [cashRegisterSessions]);
+
   // Selected session details if a specific one is selected
   const activeSessionDetails = useMemo(() => {
     if (selectedSessionId === 'all') return null;
@@ -622,6 +656,24 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
       }
     } finally {
       setIsReopeningOrder(false);
+    }
+  };
+
+  // Confirm delete closed order
+  const handleConfirmDeleteOrder = async () => {
+    if (!orderToDelete) return;
+    setIsDeletingOrder(true);
+    try {
+      await deleteOrder(orderToDelete.id);
+      if (selectedOrder?.id === orderToDelete.id) {
+        setSelectedOrder(null);
+      }
+      setOrderToDelete(null);
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao excluir pedido fechado.');
+    } finally {
+      setIsDeletingOrder(false);
     }
   };
 
@@ -853,10 +905,14 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                     className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-400 cursor-pointer"
                   >
                     <option value="all">📦 Todos os Caixas Fechados ({allClosedOrders.length} pedidos)</option>
-                    {cashRegisterSessions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        🔒 {s.name} ({s.totalOrders} pedidos • R$ {s.totalRevenue.toFixed(2)})
-                      </option>
+                    {sessionsByDate.map((group) => (
+                      <optgroup key={group.key} label={`📅 ${group.label} (${group.sessions.length} ${group.sessions.length === 1 ? 'caixa' : 'caixas'})`}>
+                        {group.sessions.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            🔒 {s.name} ({s.totalOrders} pedidos • R$ {s.totalRevenue.toFixed(2)})
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </div>
@@ -1118,6 +1174,15 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                             </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setOrderToDelete(order)}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-600 hover:text-white text-red-400 transition-colors cursor-pointer"
+                              title="Excluir este pedido definitivamente"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1272,6 +1337,15 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                             </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setOrderToDelete(order)}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-600 hover:text-white text-red-400 transition-colors cursor-pointer"
+                              title="Excluir este pedido definitivamente"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1407,8 +1481,20 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                 <p className="text-xs text-slate-500">Nenhum fechamento de caixa realizado até o momento.</p>
               </div>
             ) : (
+              <div className="space-y-5">
+              {sessionsByDate.map((group) => (
+              <div key={group.key} className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
+                  <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5 capitalize">
+                    <Calendar className="w-3.5 h-3.5" />
+                    {group.label}
+                  </span>
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    {group.sessions.length} {group.sessions.length === 1 ? 'caixa' : 'caixas'} • {group.totalOrders} pedidos • R$ {group.totalRevenue.toFixed(2).replace('.', ',')}
+                  </span>
+                </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {cashRegisterSessions.map((session) => (
+                {group.sessions.map((session) => (
                   <div
                     key={session.id}
                     className="bg-slate-950/80 border border-slate-800 hover:border-amber-500/40 rounded-2xl p-4 space-y-3 transition-all shadow-md"
@@ -1486,6 +1572,9 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                     </div>
                   </div>
                 ))}
+              </div>
+              </div>
+              ))}
               </div>
             )}
           </div>
@@ -1656,6 +1745,15 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reabrir Pedido no Caixa Ativo</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrderToDelete(selectedOrder)}
+                  className="px-4 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/30 text-red-300 border border-red-500/40 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Excluir Pedido</span>
+                </button>
               </div>
 
               <button
@@ -1709,6 +1807,53 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                 className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-2 cursor-pointer transition-all shadow-md shadow-amber-500/20"
               >
                 {isReopeningOrder ? 'Reabrindo...' : 'Sim, Reabrir Pedido'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Delete Closed Order Confirmation */}
+      {orderToDelete && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-200">
+          <div
+            className="relative w-full max-w-md bg-slate-900 border border-red-500/40 rounded-3xl p-6 text-white shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/20 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Excluir Pedido {orderToDelete.orderNumber}?</h3>
+                <p className="text-xs text-red-300/80">{orderToDelete.closedSessionName || 'Caixa Fechado'}</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              O pedido do cliente <strong>{orderToDelete.customer?.name}</strong> no valor de{' '}
+              <strong className="text-cyan-400">R$ {(orderToDelete.total || 0).toFixed(2).replace('.', ',')}</strong>{' '}
+              será <strong className="text-red-400">excluído definitivamente</strong>, junto com o lançamento financeiro vinculado,
+              e os totais do caixa serão recalculados. Esta ação não pode ser desfeita.
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingOrder}
+                onClick={() => setOrderToDelete(null)}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingOrder}
+                onClick={handleConfirmDeleteOrder}
+                className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition-all shadow-md shadow-red-500/20"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {isDeletingOrder ? 'Excluindo...' : 'Sim, Excluir Pedido'}
               </button>
             </div>
           </div>

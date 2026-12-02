@@ -4290,6 +4290,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteOrder = async (orderId: string): Promise<boolean> => {
+    const orderBeingDeleted = orders.find((o) => o.id === orderId);
+
+    // 0. If the order belongs to a closed cash session, subtract it from that session's totals
+    if (orderBeingDeleted?.closedSessionId) {
+      const t = orderBeingDeleted;
+      const isOrderPaid = t.status === 'Pago' || t.status === 'Entregue' || t.status === 'Enviado';
+      const isCancelled = t.status === 'Cancelado';
+      const orderPaid = t.paidAmount !== undefined ? t.paidAmount : (isOrderPaid ? t.total : 0);
+      const orderPending = t.remainingAmount !== undefined ? t.remainingAmount : (!isOrderPaid && !isCancelled ? t.total : 0);
+      const updatedSessions = cashRegisterSessions.map((session) => {
+        if (session.id !== t.closedSessionId) return session;
+        return {
+          ...session,
+          totalOrders: Math.max(0, (session.totalOrders || 1) - 1),
+          totalRevenue: isCancelled ? session.totalRevenue : Math.max(0, Number(((session.totalRevenue || 0) - (t.total || 0)).toFixed(2))),
+          totalPaid: Math.max(0, Number(((session.totalPaid || 0) - (orderPaid || 0)).toFixed(2))),
+          totalPending: Math.max(0, Number(((session.totalPending || 0) - (orderPending || 0)).toFixed(2))),
+          orderIds: (session.orderIds || []).filter((id) => id !== orderId),
+        };
+      });
+      setCashRegisterSessions(updatedSessions);
+      try {
+        localStorage.setItem('peptide_cash_sessions', JSON.stringify(updatedSessions));
+        setDoc(doc(db, 'settings', 'cash_sessions'), { sessions: updatedSessions }, { merge: true }).catch(() => {});
+      } catch {}
+    }
+
     // 1. Remove order from state
     setOrders((prev) => prev.filter((order) => order.id !== orderId));
     // 2. Remove associated financial transaction from state if linked
@@ -4313,6 +4340,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (supabase) {
       await supabase.from('financial_transactions').delete().eq('order_id', orderId);
       await supabase.from('orders').delete().eq('id', orderId);
+      await supabase.from('closed_orders').delete().eq('id', orderId);
     }
 
     // 5. Delete order document from Firestore
