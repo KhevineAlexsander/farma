@@ -45,6 +45,13 @@ import { ReportPrintModal } from './ReportPrintModal';
 import { ThermalPrintModal } from './ThermalPrintModal';
 import { buildClosedOrdersReportHtml } from '../../utils/reportPrintUtils';
 
+// Chave AAAA-MM-DD (fuso local) da data de fechamento de um caixa
+const closingDateKey = (iso?: string): string => {
+  const d = new Date(iso || '');
+  if (!iso || isNaN(d.getTime())) return 'sem-data';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 export interface ClosedOrdersTabProps {
   onReturnToOrders?: () => void;
 }
@@ -73,6 +80,7 @@ export const ClosedOrdersTab: React.FC<ClosedOrdersTabProps> = ({ onReturnToOrde
 
   // Active / Selected session filter
   const [selectedSessionId, setSelectedSessionId] = useState<string>('all');
+  const [selectedDateKey, setSelectedDateKey] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('Todos');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -296,6 +304,18 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
     return orders.filter((o) => Boolean(o.isClosed || o.closedAt));
   }, [orders]);
 
+  // Closing date key of each order (uses its cash session's closing date, falling back to the order's closedAt)
+  const sessionById = useMemo(() => {
+    const map = new Map<string, CashRegisterSession>();
+    cashRegisterSessions.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [cashRegisterSessions]);
+
+  const orderClosingDateKey = (order: Order): string => {
+    const session = order.closedSessionId ? sessionById.get(order.closedSessionId) : undefined;
+    return closingDateKey(session?.closedAt || order.closedAt);
+  };
+
   // Helper function to normalize text (remove accents and casing for accurate search)
   const normalizeText = (text: string | null | undefined): string => {
     return (text || '')
@@ -317,6 +337,9 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
         if (order.closedSessionId !== selectedSessionId) {
           return false;
         }
+      }
+      if (selectedDateKey !== 'all' && orderClosingDateKey(order) !== selectedDateKey) {
+        return false;
       }
 
       // 2. Search filter
@@ -359,7 +382,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
 
       return true;
     });
-  }, [allClosedOrders, selectedSessionId, searchTerm]);
+  }, [allClosedOrders, selectedSessionId, selectedDateKey, sessionById, searchTerm]);
 
   // Accurate counts for the Status Filter chips based on the current session and search results
   const statusCounts = useMemo(() => {
@@ -431,6 +454,9 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
           return false;
         }
       }
+      if (selectedDateKey !== 'all' && orderClosingDateKey(order) !== selectedDateKey) {
+        return false;
+      }
 
       const isPaid = order.status === 'Pago' || order.status === 'Entregue' || order.status === 'Enviado';
       const hasDebt = order.remainingAmount !== undefined ? order.remainingAmount > 0 : !isPaid;
@@ -475,7 +501,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
 
       return true;
     });
-  }, [allClosedOrders, selectedSessionId, searchTerm]);
+  }, [allClosedOrders, selectedSessionId, selectedDateKey, sessionById, searchTerm]);
 
   // Financial Metrics for the current view
   const metrics = useMemo(() => {
@@ -558,17 +584,12 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
 
   // Cash sessions grouped by closing date (most recent first)
   const sessionsByDate = useMemo(() => {
-    const toKey = (iso: string) => {
-      const d = new Date(iso);
-      if (isNaN(d.getTime())) return 'sem-data';
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    };
     const sorted = [...cashRegisterSessions].sort(
       (a, b) => (new Date(b.closedAt).getTime() || 0) - (new Date(a.closedAt).getTime() || 0)
     );
     const groups: { key: string; label: string; sessions: CashRegisterSession[]; totalOrders: number; totalRevenue: number }[] = [];
     sorted.forEach((s) => {
-      const key = toKey(s.closedAt);
+      const key = closingDateKey(s.closedAt);
       let g = groups.find((x) => x.key === key);
       if (!g) {
         const label = key === 'sem-data'
@@ -584,6 +605,11 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
     return groups;
   }, [cashRegisterSessions]);
 
+  const selectedDateGroup = useMemo(
+    () => (selectedDateKey === 'all' ? null : sessionsByDate.find((g) => g.key === selectedDateKey) || null),
+    [sessionsByDate, selectedDateKey]
+  );
+
   // Selected session details if a specific one is selected
   const activeSessionDetails = useMemo(() => {
     if (selectedSessionId === 'all') return null;
@@ -596,7 +622,11 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
       showToast('Nenhum pedido fechado para exportar.');
       return;
     }
-    const sessionLabel = activeSessionDetails ? activeSessionDetails.name : 'Todos os Caixas Fechados';
+    const sessionLabel = activeSessionDetails
+      ? activeSessionDetails.name
+      : selectedDateGroup
+      ? `Caixas de ${selectedDateGroup.label}`
+      : 'Todos os Caixas Fechados';
     const filename = exportOrdersListToExcel(
       filteredClosedOrders,
       `Relatório de Pedidos Fechados - ${sessionLabel}`,
@@ -611,7 +641,11 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
       showToast('Nenhum pedido fechado para exportar.');
       return;
     }
-    const sessionLabel = activeSessionDetails ? activeSessionDetails.name : 'Todos os Caixas Fechados';
+    const sessionLabel = activeSessionDetails
+      ? activeSessionDetails.name
+      : selectedDateGroup
+      ? `Caixas de ${selectedDateGroup.label}`
+      : 'Todos os Caixas Fechados';
     const filename = exportOrdersListToTxt(
       filteredClosedOrders,
       `Relatório de Pedidos Fechados - ${sessionLabel}`,
@@ -892,8 +926,30 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
           {/* Session Filter Ribbon & Search Bar */}
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-3.5">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-              {/* Seletor de Sessão de Caixa */}
+              {/* Seletor de Data de Fechamento + Sessão de Caixa */}
               <div className="flex items-center gap-2.5 flex-wrap flex-1">
+                <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 shrink-0">
+                  <Calendar className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Data do Fechamento:</span>
+                </span>
+                <div className="relative w-full sm:w-auto sm:min-w-[220px]">
+                  <select
+                    value={selectedDateKey}
+                    onChange={(e) => {
+                      setSelectedDateKey(e.target.value);
+                      setSelectedSessionId('all');
+                    }}
+                    className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-400 cursor-pointer capitalize"
+                  >
+                    <option value="all">📅 Todas as datas</option>
+                    {sessionsByDate.map((group) => (
+                      <option key={group.key} value={group.key}>
+                        📅 {group.label} ({group.sessions.length} {group.sessions.length === 1 ? 'caixa' : 'caixas'} • {group.totalOrders} pedidos)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 shrink-0">
                   <Lock className="w-3.5 h-3.5 text-amber-400" />
                   <span>Sessão do Caixa:</span>
@@ -904,8 +960,12 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                     onChange={(e) => setSelectedSessionId(e.target.value)}
                     className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-400 cursor-pointer"
                   >
-                    <option value="all">📦 Todos os Caixas Fechados ({allClosedOrders.length} pedidos)</option>
-                    {sessionsByDate.map((group) => (
+                    <option value="all">
+                      {selectedDateGroup
+                        ? `📦 Todos os caixas desta data (${selectedDateGroup.totalOrders} pedidos)`
+                        : `📦 Todos os Caixas Fechados (${allClosedOrders.length} pedidos)`}
+                    </option>
+                    {(selectedDateGroup ? [selectedDateGroup] : sessionsByDate).map((group) => (
                       <optgroup key={group.key} label={`📅 ${group.label} (${group.sessions.length} ${group.sessions.length === 1 ? 'caixa' : 'caixas'})`}>
                         {group.sessions.map((s) => (
                           <option key={s.id} value={s.id}>
@@ -1548,6 +1608,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                       <button
                         type="button"
                         onClick={() => {
+                          setSelectedDateKey(closingDateKey(session.closedAt));
                           setSelectedSessionId(session.id);
                           setSubView('closed');
                         }}
