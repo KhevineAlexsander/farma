@@ -115,21 +115,6 @@ export const Navbar: React.FC = () => {
             </a>
           </div>
         </div>
-      ) : storeSettings.announcementBar ? (
-        <div className="bg-gradient-to-r from-blue-900/60 via-cyan-900/40 to-blue-900/60 border-b border-cyan-500/20 py-1.5 px-4 text-center">
-          <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-[11px] sm:text-xs font-semibold text-cyan-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping inline-block" />
-            <span>{storeSettings.announcementBar}</span>
-            <a
-              href={whatsappHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden md:inline-flex items-center ml-2 text-cyan-400 hover:text-white underline font-bold"
-            >
-              Falar com Farmacêutico
-            </a>
-          </div>
-        </div>
       ) : null}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

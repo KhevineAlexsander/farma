@@ -76,7 +76,7 @@ export const StoreSettingsTab: React.FC = () => {
     heroBadge: storeSettings.heroBadge || 'PEPTÍDEOS IMPORTADOS COM LAUDO HPLC',
     heroTitle: storeSettings.heroTitle || 'BIOTECNOLOGIA AVANÇADA EM PEPTÍDEOS DE ALTA PUREZA',
     heroSubtitle: storeSettings.heroSubtitle || 'Importação direta com pureza molecular superior a 99%, cadeia de frio rigorosa (2°C a 8°C) e laudo analítico individual por lote.',
-    announcementBar: storeSettings.announcementBar || 'Envio Imediato com Cadeia Fria para Todo o Brasil | Cupom PEPTIDE10 para 10% OFF',
+    announcementBar: storeSettings.announcementBar || '',
     checkoutNotice: storeSettings.checkoutNotice || 'Finalize sua compra e envie o resumo detalhado direto para nosso WhatsApp oficial para liberação imediata!',
     deliveryFee: storeSettings.deliveryFee ?? 0.00,
     pickupEnabled: storeSettings.pickupEnabled ?? true,

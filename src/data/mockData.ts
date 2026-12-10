@@ -1541,7 +1541,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
   heroSubtitle: 'IMPORTADOS',
   heroTagline: 'QUALIDADE • CONFIANÇA • RESULTADOS',
   heroDescription: 'Mais performance, saúde e bem-estar para a sua melhor versão.',
-  announcementBar: 'Envio Imediato com Cadeia Fria para Todo o Brasil | Cupom PEPTIDE10 para 10% OFF',
+  announcementBar: '',
   checkoutNotice: 'Finalize sua compra e envie o resumo detalhado direto para nosso WhatsApp oficial para liberação imediata!',
   deliveryFee: 0.00,
   pickupEnabled: true,
