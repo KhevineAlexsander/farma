@@ -347,7 +347,7 @@ export const AuthModal: React.FC = () => {
                     required
                     value={staffEmail}
                     onChange={(e) => setStaffEmail(e.target.value)}
-                    placeholder="nome.funcao@peptideimports.com.br"
+                    placeholder="nome.funcao@glowslimpeptide.com.br"
                     className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-cyan-600 text-xs"
                   />
                 </div>

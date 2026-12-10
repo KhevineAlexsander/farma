@@ -250,6 +250,9 @@ export interface SalesReportPrintOptions extends BasePrintOptions {
     dosage?: string;
     category?: string;
     qtySold: number;
+    qtyConfirmed?: number;
+    qtyPending?: number;
+    qtyCancelled?: number;
     totalRevenue: number;
     currentStock?: number;
   }>;
@@ -394,14 +397,25 @@ export function buildSalesReportHtml(options: SalesReportPrintOptions, format: R
         </tr>
       </thead>
       <tbody>
-        ${rankedProducts.slice(0, 25).map((p, idx) => `<tr>
+        ${rankedProducts.map((p, idx) => {
+          const breakdownParts: string[] = [];
+          if ((p.qtyPending ?? 0) > 0 || (p.qtyCancelled ?? 0) > 0) {
+            breakdownParts.push(`${p.qtyConfirmed ?? 0} conf.`);
+            if ((p.qtyPending ?? 0) > 0) breakdownParts.push(`${p.qtyPending} pend.`);
+            if ((p.qtyCancelled ?? 0) > 0) breakdownParts.push(`${p.qtyCancelled} canc.`);
+          }
+          const breakdownHtml = breakdownParts.length > 0
+            ? `<div style="font-size:8.5px;font-weight:normal;color:#64748b;margin-top:2px;">${breakdownParts.join(' • ')}</div>`
+            : '';
+          return `<tr>
           <td class="text-center font-bold" style="color:#64748b">${idx + 1}º</td>
-          <td class="font-bold">${escapeHtml(p.name)} ${p.dosage ? `<span style="font-weight:normal;color:#475569">(${escapeHtml(p.dosage)})</span>` : ''}</td>
+          <td class="font-bold">${escapeHtml(p.name)} ${p.dosage ? `<span style="font-weight:normal;color:#475569">(${escapeHtml(p.dosage)})</span>` : ''}${breakdownHtml}</td>
           <td>${escapeHtml(p.category || 'Geral')}</td>
           <td class="text-center font-bold">${p.qtySold} un</td>
           <td class="text-right font-bold">${formatCurrency(p.totalRevenue)}</td>
           <td class="text-center">${p.currentStock !== undefined ? `${p.currentStock} un` : '—'}</td>
-        </tr>`).join('')}
+        </tr>`;
+        }).join('')}
       </tbody>
     </table>
 
@@ -514,16 +528,23 @@ export function buildSalesReportHtml(options: SalesReportPrintOptions, format: R
   `).join('')}
 
   <div class="divider"></div>
-  <div class="section-title">PRODUTOS MAIS VENDIDOS</div>
-  ${rankedProducts.slice(0, 15).map((p, idx) => `
+  <div class="section-title">PRODUTOS VENDIDOS (${rankedProducts.length} ITENS)</div>
+  ${rankedProducts.map((p, idx) => {
+    const breakdownParts: string[] = [];
+    if ((p.qtyPending ?? 0) > 0 || (p.qtyCancelled ?? 0) > 0) {
+      breakdownParts.push(`${p.qtyConfirmed ?? 0} conf`);
+      if ((p.qtyPending ?? 0) > 0) breakdownParts.push(`${p.qtyPending} pend`);
+      if ((p.qtyCancelled ?? 0) > 0) breakdownParts.push(`${p.qtyCancelled} canc`);
+    }
+    return `
     <div class="item-block">
       <div class="item-name">${idx + 1}. ${escapeHtml(p.name)} ${p.dosage ? `(${escapeHtml(p.dosage)})` : ''}</div>
       <div class="row small">
-        <span>${p.qtySold} un. vendidas</span>
+        <span>${p.qtySold} un.${breakdownParts.length > 0 ? ` (${breakdownParts.join(' / ')})` : ' vendidas'}</span>
         <span class="val">${formatCurrency(p.totalRevenue)}</span>
       </div>
-    </div>
-  `).join('')}
+    </div>`;
+  }).join('')}
 
   <div class="divider"></div>
   <div class="center">
@@ -534,6 +555,183 @@ export function buildSalesReportHtml(options: SalesReportPrintOptions, format: R
   <div class="footer-signatures">
     <div class="line-sign"></div>
     <div class="muted">Responsável / Visto</div>
+  </div>
+</body>
+</html>`;
+}
+
+export interface ProductsOnlyReportPrintOptions extends BasePrintOptions {
+  periodLabel: string;
+  statusFilterLabel: string;
+  rankedProducts: Array<{
+    name: string;
+    dosage?: string;
+    category?: string;
+    qtySold: number;
+    qtyConfirmed?: number;
+    qtyPending?: number;
+    qtyCancelled?: number;
+    ordersCount?: number;
+    totalRevenue: number;
+    currentStock?: number;
+  }>;
+}
+
+export function buildProductsOnlySalesReportHtml(
+  options: ProductsOnlyReportPrintOptions,
+  format: ReportPrintFormat
+): string {
+  const {
+    storeSettings,
+    storeName = storeSettings?.storeName || 'Glow Slim Peptide',
+    printedBy,
+    periodLabel,
+    statusFilterLabel,
+    rankedProducts = [],
+  } = options;
+
+  const nowFormatted = formatDateTime(new Date());
+  const css = getBaseCss(format);
+  const totalUnits = rankedProducts.reduce((acc, p) => acc + (p.qtySold || 0), 0);
+  const totalRevenue = rankedProducts.reduce((acc, p) => acc + (p.totalRevenue || 0), 0);
+
+  if (format === 'a4') {
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Relatório Só dos Produtos - ${escapeHtml(storeName)}</title>
+  <style>${css}</style>
+</head>
+<body>
+  <div class="page-container">
+    <div class="report-header">
+      <div>
+        <div class="brand-title">${escapeHtml(storeName)}</div>
+        <div class="brand-subtitle">Relatório exclusivo de saída de produtos</div>
+      </div>
+      <div>
+        <div class="report-badge">RELATÓRIO SÓ DOS PRODUTOS</div>
+        <div class="meta-box">Período: <strong>${escapeHtml(periodLabel)}</strong></div>
+        <div class="meta-box">Status: <strong>${escapeHtml(statusFilterLabel)}</strong></div>
+        <div class="meta-box">Emissão: ${escapeHtml(nowFormatted)}${printedBy ? ` • Operador: ${escapeHtml(printedBy)}` : ''}</div>
+      </div>
+    </div>
+
+    <div class="kpi-grid" style="grid-template-columns: repeat(3, 1fr);">
+      <div class="kpi-card">
+        <div class="kpi-title">Produtos Listados</div>
+        <div class="kpi-value">${rankedProducts.length}</div>
+        <div class="kpi-sub">itens distintos</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Total de Unidades</div>
+        <div class="kpi-value" style="color:#0284c7">${totalUnits} un.</div>
+        <div class="kpi-sub">frascos / itens somados</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Faturamento dos Produtos</div>
+        <div class="kpi-value" style="color:#059669">${formatCurrency(totalRevenue)}</div>
+        <div class="kpi-sub">soma dos itens listados</div>
+      </div>
+    </div>
+
+    <div class="section-heading">
+      <span>Listagem Completa de Produtos (${rankedProducts.length} itens)</span>
+      <span style="font-size:9.5px;color:#64748b;text-transform:none">Total: ${totalUnits} un.</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th class="text-center" style="width:36px">#</th>
+          <th>Produto & Apresentação</th>
+          <th>Categoria</th>
+          <th class="text-center" style="width:85px">Qtd Total</th>
+          <th class="text-right" style="width:110px">Faturamento</th>
+          <th class="text-center" style="width:80px">Estoque</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rankedProducts.map((p, idx) => {
+          const breakdownParts: string[] = [];
+          if ((p.qtyPending ?? 0) > 0 || (p.qtyCancelled ?? 0) > 0) {
+            breakdownParts.push(`${p.qtyConfirmed ?? 0} conf.`);
+            if ((p.qtyPending ?? 0) > 0) breakdownParts.push(`${p.qtyPending} pend.`);
+            if ((p.qtyCancelled ?? 0) > 0) breakdownParts.push(`${p.qtyCancelled} canc.`);
+          }
+          const breakdownHtml = breakdownParts.length > 0
+            ? `<div style="font-size:8.5px;font-weight:normal;color:#64748b;margin-top:2px;">${breakdownParts.join(' • ')}</div>`
+            : '';
+          return `<tr>
+            <td class="text-center font-bold" style="color:#64748b">${idx + 1}º</td>
+            <td class="font-bold">${escapeHtml(p.name)} ${p.dosage ? `<span style="font-weight:normal;color:#475569">(${escapeHtml(p.dosage)})</span>` : ''}${breakdownHtml}</td>
+            <td>${escapeHtml(p.category || 'Geral')}</td>
+            <td class="text-center font-bold">${p.qtySold} un</td>
+            <td class="text-right font-bold">${formatCurrency(p.totalRevenue)}</td>
+            <td class="text-center">${p.currentStock !== undefined ? `${p.currentStock} un` : '—'}</td>
+          </tr>`;
+        }).join('')}
+        <tr style="background:#f1f5f9;font-weight:800;">
+          <td colspan="3" class="text-right font-bold">TOTAL GERAL (${rankedProducts.length} produtos):</td>
+          <td class="text-center font-bold">${totalUnits} un</td>
+          <td class="text-right font-bold">${formatCurrency(totalRevenue)}</td>
+          <td class="text-center">—</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="footer-note">
+      <span>Relatório exclusivo de produtos — gerado em ${escapeHtml(nowFormatted)}</span>
+      <span>${escapeHtml(storeName)}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+  }
+
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Relatório Só dos Produtos</title>
+  <style>${css}</style>
+</head>
+<body>
+  <div class="center">
+    <div class="store">${escapeHtml(storeName)}</div>
+    <div class="report-title">RELATÓRIO SÓ DOS PRODUTOS</div>
+    <div class="muted">Período: ${escapeHtml(periodLabel)}</div>
+    <div class="muted">Status: ${escapeHtml(statusFilterLabel)}</div>
+    <div class="muted">Emissão: ${escapeHtml(nowFormatted)}</div>
+  </div>
+
+  <div class="divider-double"></div>
+  <div class="row large"><span>TOTAL UNIDADES:</span><span class="val">${totalUnits} un.</span></div>
+  <div class="row"><span>Produtos distintos:</span><span class="val">${rankedProducts.length}</span></div>
+  <div class="row"><span>Faturamento itens:</span><span class="val">${formatCurrency(totalRevenue)}</span></div>
+
+  <div class="divider"></div>
+  <div class="section-title">LISTA DE PRODUTOS (${rankedProducts.length})</div>
+  ${rankedProducts.map((p, idx) => {
+    const breakdownParts: string[] = [];
+    if ((p.qtyPending ?? 0) > 0 || (p.qtyCancelled ?? 0) > 0) {
+      breakdownParts.push(`${p.qtyConfirmed ?? 0} conf`);
+      if ((p.qtyPending ?? 0) > 0) breakdownParts.push(`${p.qtyPending} pend`);
+      if ((p.qtyCancelled ?? 0) > 0) breakdownParts.push(`${p.qtyCancelled} canc`);
+    }
+    return `
+    <div class="item-block">
+      <div class="item-name">${idx + 1}. ${escapeHtml(p.name)} ${p.dosage ? `(${escapeHtml(p.dosage)})` : ''}</div>
+      <div class="row small">
+        <span>${p.qtySold} un.${breakdownParts.length > 0 ? ` (${breakdownParts.join(' / ')})` : ''}</span>
+        <span class="val">${formatCurrency(p.totalRevenue)}</span>
+      </div>
+    </div>`;
+  }).join('')}
+
+  <div class="divider"></div>
+  <div class="center">
+    <div class="muted">${escapeHtml(nowFormatted)}${printedBy ? ` • ${escapeHtml(printedBy)}` : ''}</div>
   </div>
 </body>
 </html>`;

@@ -247,8 +247,9 @@ export interface Coupon {
 
 export interface StoreSettings {
   storeName: string;
-  whatsappNumber: string; // Ex: "5511993456789"
-  whatsappDisplay: string; // Ex: "(11) 99345-6789"
+  whatsappNumber: string; // Ex: "559999044871"
+  whatsappDisplay: string; // Ex: "+55 99 9904-4871"
+  whatsappVersion?: number;
   supportEmail: string;
   heroBadge: string;
   heroTitle: string;

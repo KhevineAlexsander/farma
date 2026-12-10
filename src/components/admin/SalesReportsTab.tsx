@@ -46,9 +46,11 @@ import { Order } from '../../types';
 import {
   exportSalesReportToExcel,
   exportSalesReportToTxt,
+  exportProductsOnlySalesReportToExcel,
+  exportProductsOnlySalesReportToTxt,
 } from '../../utils/exportUtils';
 import { ReportPrintModal } from './ReportPrintModal';
-import { buildSalesReportHtml } from '../../utils/reportPrintUtils';
+import { buildSalesReportHtml, buildProductsOnlySalesReportHtml } from '../../utils/reportPrintUtils';
 import {
   normalizeProductName,
   normalizeDosage,
@@ -64,10 +66,15 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
   const { orders, products, storeSettings, saveAllOrdersToCloud, refreshSalesData, showToast, updateOrderStatus, currentUser } = useApp();
 
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [isProductsOnlyModalOpen, setIsProductsOnlyModalOpen] = useState(false);
+  const [isProductsOnlyPrintOpen, setIsProductsOnlyPrintOpen] = useState(false);
+  const [productsOnlyIncludeZeroSales, setProductsOnlyIncludeZeroSales] = useState(false);
+  const [copiedProductsOnly, setCopiedProductsOnly] = useState(false);
 
-  // Period and Status filters (Padrão: Caixa Aberto / Pós-Fechamento)
+  // Period and Status filters (Padrão: Caixa Aberto / Todos os Status)
   const [timeFilter, setTimeFilter] = useState<'caixa_aberto' | 'today' | 'yesterday' | 'week' | 'month' | 'last_month' | 'all'>('caixa_aberto');
-  const [statusFilterMode, setStatusFilterMode] = useState<'confirmed_paid' | 'all_active' | 'fully_paid' | 'pending'>('confirmed_paid');
+  const [statusFilterMode, setStatusFilterMode] = useState<'all_statuses' | 'confirmed_paid' | 'all_active' | 'fully_paid' | 'pending'>('all_statuses');
+  const [includeAllCatalogProducts, setIncludeAllCatalogProducts] = useState<boolean>(false);
   
   // Product Search & Category Filter
   const [productSearch, setProductSearch] = useState('');
@@ -142,11 +149,12 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
     qtySold: number;
     qtyConfirmed: number;
     qtyPending: number;
+    qtyCancelled?: number;
     totalRevenue: number;
     currentStock?: number;
     ordersCount: number;
   } | null>(null);
-  const [productOrdersStatusFilter, setProductOrdersStatusFilter] = useState<'all' | 'pending' | 'confirmed'>('all');
+  const [productOrdersStatusFilter, setProductOrdersStatusFilter] = useState<'all' | 'pending' | 'confirmed' | 'cancelled'>('all');
   const [productOrdersSearch, setProductOrdersSearch] = useState('');
 
   // WhatsApp Summary Modal State
@@ -177,8 +185,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
     const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
 
-    const timeMatched = activeOrders.filter((order) => {
-      if (order.status === 'Cancelado') return false;
+    const timeMatchedAllStatuses = activeOrders.filter((order) => {
       if (timeFilter === 'caixa_aberto') {
         // Puxa exatamente todas as vendas feitas após fechar o último caixa (período ativo)
         return true;
@@ -200,22 +207,34 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       return true;
     });
 
-    const pendingCount = timeMatched.filter((o) => o.status === 'Pendente').length;
-    const confirmedCount = timeMatched.filter((o) => o.status !== 'Pendente').length;
+    const timeMatched = timeMatchedAllStatuses.filter((order) => order.status !== 'Cancelado');
+
+    const pendingCount = timeMatched.filter((o) => o.status === 'Pendente' || o.status === 'Aguardando Baixa').length;
+    const confirmedCount = timeMatched.filter((o) => ['Pago', 'Pago Parcial', 'Em Separação', 'Enviado', 'Entregue'].includes(o.status)).length;
     const fullyPaidCount = timeMatched.filter((o) => ['Pago', 'Entregue'].includes(o.status)).length;
+    const cancelledCount = timeMatchedAllStatuses.filter((o) => o.status === 'Cancelado').length;
     const totalActiveCount = timeMatched.length;
+    const allStatusesCount = timeMatchedAllStatuses.length;
 
     return {
       pendingCount,
       confirmedCount,
       fullyPaidCount,
+      cancelledCount,
       totalActiveCount,
+      allStatusesCount,
       timeMatched,
+      timeMatchedAllStatuses,
     };
   }, [activeOrders, timeFilter]);
 
   // Real-time filtering of orders
   const filteredOrders = useMemo(() => {
+    if (statusFilterMode === 'all_statuses') {
+      // Inclui absolutamente todos os pedidos no período, independente do status (Pagos, Pendentes, Aguardando Baixa, Parciais, Enviados, Entregues e Cancelados)
+      return periodOrdersStats.timeMatchedAllStatuses;
+    }
+
     return periodOrdersStats.timeMatched.filter((order) => {
       // 1. Status Filter
       if (statusFilterMode === 'confirmed_paid') {
@@ -228,7 +247,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
           return false;
         }
       } else if (statusFilterMode === 'pending') {
-        if (order.status !== 'Pendente') {
+        if (!['Pendente', 'Aguardando Baixa'].includes(order.status)) {
           return false;
         }
       }
@@ -253,7 +272,9 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       totalShipping += order.shipping || 0;
 
       // Calculate paid and remaining amounts
-      if (order.paidAmount !== undefined) {
+      if (order.status === 'Cancelado') {
+        // Cancelled orders are neither received nor pending receivables
+      } else if (order.paidAmount !== undefined) {
         totalPaidInCash += Number(order.paidAmount) || 0;
         totalPendingBalance += Number(order.remainingAmount) || Math.max(0, orderTotal - (Number(order.paidAmount) || 0));
       } else if (['Pago', 'Entregue', 'Em Separação', 'Enviado'].includes(order.status)) {
@@ -298,9 +319,11 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
         qtySold: number;
         qtyConfirmed: number;
         qtyPending: number;
+        qtyCancelled: number;
         totalRevenue: number;
         revenueConfirmed: number;
         revenuePending: number;
+        revenueCancelled: number;
         ordersCount: number;
         currentStock?: number;
         unitPriceAverage: number;
@@ -313,7 +336,8 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
     filteredOrders.forEach((order) => {
       const items = order.items || [];
       const orderProductsInThisOrder = new Set<string>();
-      const isPendingOrder = order.status === 'Pendente';
+      const isCancelledOrder = order.status === 'Cancelado';
+      const isPendingOrder = order.status === 'Pendente' || order.status === 'Aguardando Baixa';
 
       items.forEach((item) => {
         const prodId = item.product?.id || (item as any).productId;
@@ -350,9 +374,11 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
           qtySold: 0,
           qtyConfirmed: 0,
           qtyPending: 0,
+          qtyCancelled: 0,
           totalRevenue: 0,
           revenueConfirmed: 0,
           revenuePending: 0,
+          revenueCancelled: 0,
           ordersCount: 0,
           currentStock: matchedProduct?.stock,
           unitPriceAverage: itemPrice,
@@ -367,7 +393,10 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
         existing.qtySold += itemQty;
         existing.totalRevenue += itemLineTotal;
 
-        if (isPendingOrder) {
+        if (isCancelledOrder) {
+          existing.qtyCancelled += itemQty;
+          existing.revenueCancelled += itemLineTotal;
+        } else if (isPendingOrder) {
           existing.qtyPending += itemQty;
           existing.revenuePending += itemLineTotal;
         } else {
@@ -384,9 +413,39 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       });
     });
 
+    if (includeAllCatalogProducts) {
+      products.forEach((catalogProd) => {
+        const canonicalName = catalogProd.name || normalizeProductName(catalogProd.name || 'Produto');
+        const canonicalDosage = catalogProd.dosage || '';
+        const category = (catalogProd.category || 'Geral').trim();
+        if (category) categoriesSet.add(category);
+        const key = `${canonicalName.toUpperCase()}___${canonicalDosage.toUpperCase()}`;
+        if (!productMap.has(key)) {
+          productMap.set(key, {
+            id: catalogProd.id,
+            name: canonicalName,
+            dosage: canonicalDosage,
+            category,
+            qtySold: 0,
+            qtyConfirmed: 0,
+            qtyPending: 0,
+            qtyCancelled: 0,
+            totalRevenue: 0,
+            revenueConfirmed: 0,
+            revenuePending: 0,
+            revenueCancelled: 0,
+            ordersCount: 0,
+            currentStock: catalogProd.stock,
+            unitPriceAverage: Number(catalogProd.price) || 0,
+            imageUrl: catalogProd.imageUrl,
+          });
+        }
+      });
+    }
+
     const list = Array.from(productMap.values()).map((p) => ({
       ...p,
-      unitPriceAverage: p.qtySold > 0 ? p.totalRevenue / p.qtySold : 0,
+      unitPriceAverage: p.qtySold > 0 ? p.totalRevenue / p.qtySold : p.unitPriceAverage,
     }));
 
     const totalUnits = list.reduce((acc, p) => acc + p.qtySold, 0);
@@ -407,9 +466,9 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       })
       .sort((a, b) => {
         if (productSortBy === 'qty') {
-          return b.qtySold - a.qtySold || b.totalRevenue - a.totalRevenue;
+          return b.qtySold - a.qtySold || b.totalRevenue - a.totalRevenue || a.name.localeCompare(b.name, 'pt-BR');
         } else if (productSortBy === 'revenue') {
-          return b.totalRevenue - a.totalRevenue || b.qtySold - a.qtySold;
+          return b.totalRevenue - a.totalRevenue || b.qtySold - a.qtySold || a.name.localeCompare(b.name, 'pt-BR');
         } else if (productSortBy === 'stock') {
           return (a.currentStock ?? 999) - (b.currentStock ?? 999);
         }
@@ -417,7 +476,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       });
 
     const allPeriodList = [...list].sort(
-      (a, b) => b.qtySold - a.qtySold || b.totalRevenue - a.totalRevenue
+      (a, b) => b.qtySold - a.qtySold || b.totalRevenue - a.totalRevenue || a.name.localeCompare(b.name, 'pt-BR')
     );
 
     return {
@@ -426,7 +485,192 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       totalUnitsSold: totalUnits,
       categoriesList: Array.from(categoriesSet).sort(),
     };
-  }, [filteredOrders, products, productSearch, selectedCategory, productSortBy]);
+  }, [filteredOrders, products, productSearch, selectedCategory, productSortBy, includeAllCatalogProducts]);
+
+  // --- PRODUTOS-ONLY REPORT (SEMPRE TODOS OS STATUS NO PERÍODO) ---
+  const { productsOnlyAllStatusesList, productsOnlyTotalUnits, productsOnlyTotalRevenue } = useMemo(() => {
+    const productMap = new Map<
+      string,
+      {
+        id?: string;
+        name: string;
+        dosage: string;
+        category: string;
+        qtySold: number;
+        qtyConfirmed: number;
+        qtyPending: number;
+        qtyCancelled: number;
+        totalRevenue: number;
+        ordersCount: number;
+        currentStock?: number;
+      }
+    >();
+
+    (periodOrdersStats.timeMatchedAllStatuses || []).forEach((order) => {
+      const items = order.items || [];
+      const orderProductsInThisOrder = new Set<string>();
+      const isCancelledOrder = order.status === 'Cancelado';
+      const isPendingOrder = order.status === 'Pendente' || order.status === 'Aguardando Baixa';
+
+      items.forEach((item) => {
+        const prodId = item.product?.id || (item as any).productId;
+        const rawProdName = (item.product?.name || (item as any).name || 'Produto').trim();
+        const rawDosage = (item.product?.dosage || (item as any).dosage || '').trim();
+        const normalizedName = normalizeProductName(rawProdName);
+        const normalizedDosage = normalizeDosage(rawDosage);
+        const matchedProduct = findCanonicalCatalogProduct(item, products);
+
+        const canonicalId = matchedProduct?.id || prodId;
+        const canonicalName = matchedProduct ? matchedProduct.name : normalizedName;
+        const canonicalDosage = matchedProduct ? matchedProduct.dosage : normalizedDosage;
+        const category = (matchedProduct?.category || item.product?.category || (item as any).category || 'Geral').trim();
+        const key = `${canonicalName.toUpperCase()}___${canonicalDosage.toUpperCase()}`;
+
+        const itemQty = Math.max(1, Number(item.quantity) || 1);
+        const itemPrice =
+          Number(item.product?.price) ||
+          Number((item as any).price) ||
+          Number(matchedProduct?.price) ||
+          (itemQty > 0 ? (order.subtotal || order.total) / (items.length || 1) : 0);
+        const itemLineTotal = itemPrice * itemQty;
+
+        const existing = productMap.get(key) || {
+          id: canonicalId,
+          name: canonicalName,
+          dosage: canonicalDosage,
+          category,
+          qtySold: 0,
+          qtyConfirmed: 0,
+          qtyPending: 0,
+          qtyCancelled: 0,
+          totalRevenue: 0,
+          ordersCount: 0,
+          currentStock: matchedProduct?.stock,
+        };
+
+        if (!existing.id && canonicalId) existing.id = canonicalId;
+        if (existing.currentStock === undefined && matchedProduct?.stock !== undefined) {
+          existing.currentStock = matchedProduct.stock;
+        }
+
+        existing.qtySold += itemQty;
+        existing.totalRevenue += itemLineTotal;
+        if (isCancelledOrder) {
+          existing.qtyCancelled += itemQty;
+        } else if (isPendingOrder) {
+          existing.qtyPending += itemQty;
+        } else {
+          existing.qtyConfirmed += itemQty;
+        }
+
+        if (!orderProductsInThisOrder.has(key)) {
+          existing.ordersCount += 1;
+          orderProductsInThisOrder.add(key);
+        }
+
+        productMap.set(key, existing);
+      });
+    });
+
+    if (productsOnlyIncludeZeroSales) {
+      products.forEach((catalogProd) => {
+        const canonicalName = catalogProd.name || normalizeProductName(catalogProd.name || 'Produto');
+        const canonicalDosage = catalogProd.dosage || '';
+        const category = (catalogProd.category || 'Geral').trim();
+        const key = `${canonicalName.toUpperCase()}___${canonicalDosage.toUpperCase()}`;
+        if (!productMap.has(key)) {
+          productMap.set(key, {
+            id: catalogProd.id,
+            name: canonicalName,
+            dosage: canonicalDosage,
+            category,
+            qtySold: 0,
+            qtyConfirmed: 0,
+            qtyPending: 0,
+            qtyCancelled: 0,
+            totalRevenue: 0,
+            ordersCount: 0,
+            currentStock: catalogProd.stock,
+          });
+        }
+      });
+    }
+
+    const sorted = Array.from(productMap.values()).sort(
+      (a, b) => b.qtySold - a.qtySold || b.totalRevenue - a.totalRevenue || a.name.localeCompare(b.name, 'pt-BR')
+    );
+
+    return {
+      productsOnlyAllStatusesList: sorted,
+      productsOnlyTotalUnits: sorted.reduce((acc, p) => acc + p.qtySold, 0),
+      productsOnlyTotalRevenue: sorted.reduce((acc, p) => acc + p.totalRevenue, 0),
+    };
+  }, [periodOrdersStats.timeMatchedAllStatuses, products, productsOnlyIncludeZeroSales]);
+
+  const generateProductsOnlyText = () => {
+    const brand = storeSettings.storeName || 'Glow Slim Peptide';
+    const nowFormatted = new Date().toLocaleString('pt-BR');
+    let text = `📦 *RELATÓRIO SÓ DOS PRODUTOS - ${brand}*\n`;
+    text += `━━━━━━━━━━━━━━━━━━━━━\n`;
+    text += `📅 *Período:* ${activePeriodLabel}\n`;
+    text += `🏷️ *Status:* Todos os Status (Independente do Status)\n`;
+    text += `🕒 *Gerado em:* ${nowFormatted}\n`;
+    text += `📊 *Resumo:* ${productsOnlyAllStatusesList.length} produto(s) • ${productsOnlyTotalUnits} un. • R$ ${productsOnlyTotalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}\n\n`;
+
+    if (productsOnlyAllStatusesList.length === 0) {
+      text += `_Nenhum produto encontrado no período selecionado_\n`;
+    } else {
+      productsOnlyAllStatusesList.forEach((prod, idx) => {
+        const dosageStr = prod.dosage ? ` (${prod.dosage})` : '';
+        text += `${idx + 1}. *${prod.name}${dosageStr}* — ${prod.qtySold} un. | R$ ${prod.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}\n`;
+      });
+    }
+
+    text += `\n━━━━━━━━━━━━━━━━━━━━━\n`;
+    text += `*TOTAL:* ${productsOnlyTotalUnits} un. | R$ ${productsOnlyTotalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`;
+    return text;
+  };
+
+  const handleCopyProductsOnly = async () => {
+    try {
+      await navigator.clipboard.writeText(generateProductsOnlyText());
+      setCopiedProductsOnly(true);
+      showToast('Relatório só dos produtos copiado!');
+      setTimeout(() => setCopiedProductsOnly(false), 2500);
+    } catch {
+      showToast('Não foi possível copiar o texto.');
+    }
+  };
+
+  const handleExportProductsOnlyExcel = () => {
+    try {
+      const filename = exportProductsOnlySalesReportToExcel({
+        rankedProducts: productsOnlyAllStatusesList,
+        timeFilterLabel: activePeriodLabel,
+        statusFilterLabel: 'Todos os Status (Independente do Status)',
+        storeName: storeSettings?.storeName || 'Glow Slim Peptide',
+      });
+      showToast(`📊 Relatório só dos produtos baixado: ${filename}`);
+    } catch (err) {
+      console.error('Erro ao exportar Excel só de produtos:', err);
+      showToast('Erro ao gerar planilha Excel.');
+    }
+  };
+
+  const handleExportProductsOnlyTxt = () => {
+    try {
+      const filename = exportProductsOnlySalesReportToTxt({
+        rankedProducts: productsOnlyAllStatusesList,
+        timeFilterLabel: activePeriodLabel,
+        statusFilterLabel: 'Todos os Status (Independente do Status)',
+        storeName: storeSettings?.storeName || 'Glow Slim Peptide',
+      });
+      showToast(`📄 Relatório só dos produtos baixado: ${filename}`);
+    } catch (err) {
+      console.error('Erro ao exportar TXT só de produtos:', err);
+      showToast('Erro ao gerar arquivo TXT.');
+    }
+  };
 
   const maxProductQty = rankedProducts.length > 0 ? Math.max(...rankedProducts.map((p) => p.qtySold), 1) : 1;
   const top3Products = rankedProducts.slice(0, 3);
@@ -693,7 +937,9 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
         : 'Geral (Todo o Histórico)';
 
     const statusLabel =
-      statusFilterMode === 'confirmed_paid'
+      statusFilterMode === 'all_statuses'
+        ? 'Todos os Status (Independente do Status)'
+        : statusFilterMode === 'confirmed_paid'
         ? 'Apenas Pedidos Pagos & Em Andamento'
         : statusFilterMode === 'fully_paid'
         ? 'Apenas 100% Quitados'
@@ -718,13 +964,13 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       text += `• *Saldo a Receber (Parcial):* R$ ${metrics.totalPendingBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}\n`;
     }
 
-    // Always use all products sold in the period without being truncated by search or category filter
+    // Always use all products in the period without being truncated by search or category filter
     const baseProductsList = allPeriodRankedProducts && allPeriodRankedProducts.length > 0 ? allPeriodRankedProducts : rankedProducts;
     const isShowingAll = whatsAppTopProductsLimit === 0 || whatsAppTopProductsLimit >= baseProductsList.length;
     const listToShow = whatsAppTopProductsLimit > 0 ? baseProductsList.slice(0, whatsAppTopProductsLimit) : baseProductsList;
 
     const sectionTitle = isShowingAll
-      ? `📦 *PRODUTOS VENDIDOS (${baseProductsList.length} itens no período):*`
+      ? `📦 *TODOS OS PRODUTOS (${baseProductsList.length} itens no período):*`
       : `📦 *PRODUTOS MAIS VENDIDOS (TOP ${listToShow.length} de ${baseProductsList.length}):*`;
 
     text += `\n${sectionTitle}\n`;
@@ -741,12 +987,19 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
         listToShow.forEach((prod, idx) => {
           const dosageStr = prod.dosage ? ` (${prod.dosage})` : '';
           const pct = totalUnitsSold > 0 ? ((prod.qtySold / totalUnitsSold) * 100).toFixed(1) : '0';
+          const statusParts: string[] = [];
+          if ((prod.qtyPending ?? 0) > 0 || (prod.qtyCancelled ?? 0) > 0) {
+            statusParts.push(`${prod.qtyConfirmed} conf.`);
+            if (prod.qtyPending > 0) statusParts.push(`${prod.qtyPending} pend.`);
+            if (prod.qtyCancelled > 0) statusParts.push(`${prod.qtyCancelled} canc.`);
+          }
+          const breakdownSuffix = statusParts.length > 0 ? ` [${statusParts.join(' • ')}]` : '';
           text += `${idx + 1}º *${prod.name}${dosageStr}*\n`;
-          text += `   └ *${prod.qtySold} un.* vendida(s) (${pct}%) • R$ ${prod.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}\n`;
+          text += `   └ *${prod.qtySold} un.* (${pct}%)${breakdownSuffix} • R$ ${prod.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}\n`;
         });
       }
       if (!isShowingAll && baseProductsList.length > listToShow.length) {
-        text += `_... e mais ${baseProductsList.length - listToShow.length} produto(s) vendidos_\n`;
+        text += `_... e mais ${baseProductsList.length - listToShow.length} produto(s)_\n`;
       }
     }
 
@@ -847,7 +1100,9 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
   }, [timeFilter]);
 
   const activeStatusLabel = useMemo(() => {
-    return statusFilterMode === 'confirmed_paid'
+    return statusFilterMode === 'all_statuses'
+      ? 'Todos os Status (Independente do Status)'
+      : statusFilterMode === 'confirmed_paid'
       ? 'Apenas Pedidos Pagos & Em Andamento'
       : statusFilterMode === 'fully_paid'
       ? 'Apenas 100% Quitados'
@@ -913,14 +1168,14 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
   // Matching orders for the product currently inspected
   const productOrdersDetails = useMemo(() => {
     if (!selectedProductForOrders) {
-      return { allOrders: [], pendingCount: 0, confirmedCount: 0, totalUnits: 0, totalRevenue: 0 };
+      return { allOrders: [], pendingCount: 0, confirmedCount: 0, cancelledCount: 0, totalUnits: 0, totalRevenue: 0 };
     }
 
     const targetId = selectedProductForOrders.id;
     const targetName = normalizeProductName(selectedProductForOrders.name || '').toUpperCase();
     const targetDosage = normalizeDosage(selectedProductForOrders.dosage || '').toUpperCase();
 
-    // Check all time-matched orders in the current period window
+    // Check all time-matched orders in the current period window (regardless of status)
     const matches: Array<{
       order: Order;
       itemQty: number;
@@ -929,7 +1184,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       otherItemsCount: number;
     }> = [];
 
-    (periodOrdersStats.timeMatched || []).forEach((ord) => {
+    (periodOrdersStats.timeMatchedAllStatuses || []).forEach((ord) => {
       const items = ord.items || [];
       const matchedItems = items.filter((it) => {
         const itId = it.product?.id || (it as any).productId;
@@ -963,8 +1218,9 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       }
     });
 
-    const pendingCount = matches.filter((m) => m.order.status === 'Pendente').length;
-    const confirmedCount = matches.filter((m) => m.order.status !== 'Pendente').length;
+    const pendingCount = matches.filter((m) => m.order.status === 'Pendente' || m.order.status === 'Aguardando Baixa').length;
+    const cancelledCount = matches.filter((m) => m.order.status === 'Cancelado').length;
+    const confirmedCount = matches.filter((m) => !['Pendente', 'Aguardando Baixa', 'Cancelado'].includes(m.order.status)).length;
     const totalUnits = matches.reduce((acc, m) => acc + m.itemQty, 0);
     const totalRevenue = matches.reduce((acc, m) => acc + m.itemSubtotal, 0);
 
@@ -972,19 +1228,23 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
       allOrders: matches,
       pendingCount,
       confirmedCount,
+      cancelledCount,
       totalUnits,
       totalRevenue,
     };
-  }, [selectedProductForOrders, periodOrdersStats.timeMatched]);
+  }, [selectedProductForOrders, periodOrdersStats.timeMatchedAllStatuses]);
 
   const filteredProductOrders = useMemo(() => {
     if (!productOrdersDetails.allOrders) return [];
 
     return productOrdersDetails.allOrders.filter(({ order }) => {
-      if (productOrdersStatusFilter === 'pending' && order.status !== 'Pendente') {
+      if (productOrdersStatusFilter === 'pending' && !['Pendente', 'Aguardando Baixa'].includes(order.status)) {
         return false;
       }
-      if (productOrdersStatusFilter === 'confirmed' && order.status === 'Pendente') {
+      if (productOrdersStatusFilter === 'confirmed' && ['Pendente', 'Aguardando Baixa', 'Cancelado'].includes(order.status)) {
+        return false;
+      }
+      if (productOrdersStatusFilter === 'cancelled' && order.status !== 'Cancelado') {
         return false;
       }
 
@@ -1020,7 +1280,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
     const phoneWithDdi = cleanPhone.startsWith('55') ? cleanPhone : `55${cleanPhone}`;
     const orderNum = order.orderNumber || `#${order.id.slice(-6).toUpperCase()}`;
     const message = encodeURIComponent(
-      `Olá ${order.customer?.name || 'Cliente'}, tudo bem? Aqui é da Glow Imports Farma a respeito do seu pedido ${orderNum}!`
+      `Olá ${order.customer?.name || 'Cliente'}, tudo bem? Aqui é da ${storeSettings.storeName || 'Glow Slim Peptide'} a respeito do seu pedido ${orderNum}!`
     );
     return `https://wa.me/${phoneWithDdi}?text=${message}`;
   };
@@ -1029,6 +1289,8 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
     switch (status) {
       case 'Pendente':
         return { bg: 'bg-amber-500/15 text-amber-300 border-amber-500/30', label: 'Pendente', icon: Clock };
+      case 'Aguardando Baixa':
+        return { bg: 'bg-orange-500/15 text-orange-300 border-orange-500/30', label: 'Aguardando Baixa', icon: Clock };
       case 'Pago':
         return { bg: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', label: 'Pago', icon: CheckCircle };
       case 'Pago Parcial':
@@ -1039,6 +1301,8 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
         return { bg: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30', label: 'Enviado', icon: Truck };
       case 'Entregue':
         return { bg: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40', label: 'Entregue', icon: CheckCircle2 };
+      case 'Cancelado':
+        return { bg: 'bg-rose-500/15 text-rose-300 border-rose-500/30', label: 'Cancelado', icon: AlertTriangle };
       default:
         return { bg: 'bg-slate-800 text-slate-300 border-slate-700', label: status, icon: Clock };
     }
@@ -1116,8 +1380,22 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
               ))}
             </div>
 
-            {/* Action Buttons: Imprimir, WhatsApp, Excel, TXT & Refresh */}
+            {/* Action Buttons: Só Produtos (Piscante Vermelho), Imprimir, WhatsApp, Excel, TXT & Refresh */}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsProductsOnlyModalOpen(true)}
+                className="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-500 hover:to-rose-400 text-white font-black text-xs flex items-center justify-center gap-2 transition-all shadow-lg shadow-red-600/50 border border-red-400 ring-2 ring-red-500/40 animate-pulse hover:animate-none cursor-pointer min-h-[38px] whitespace-nowrap active:scale-95"
+                title="Puxar relatório somente dos produtos (independente do status do pedido)"
+              >
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                </span>
+                <Package className="w-3.5 h-3.5 shrink-0" />
+                <span>Relatório só dos produtos</span>
+              </button>
+
               <button
                 onClick={() => setIsPrintModalOpen(true)}
                 className="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-400 text-white font-black text-xs flex items-center justify-center gap-1.5 transition-all shadow-md shadow-blue-500/25 cursor-pointer min-h-[38px] whitespace-nowrap active:scale-95"
@@ -1176,9 +1454,30 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
             <span>Filtro de Pedidos no Relatório:</span>
           </div>
 
-          {/* Segmented Button Bar for Pending vs Confirmed */}
-          <div className="grid grid-cols-1 xs:grid-cols-3 sm:flex items-stretch sm:items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs w-full lg:w-auto">
+          {/* Segmented Button Bar for Order Statuses */}
+          <div className="grid grid-cols-2 sm:flex items-stretch sm:items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs w-full lg:w-auto">
             
+            {/* 0. TODOS OS STATUS (INDEPENDENTE DO STATUS) */}
+            <button
+              onClick={() => setStatusFilterMode('all_statuses')}
+              className={`px-3 py-1.5 rounded-lg font-bold flex items-center justify-between sm:justify-center gap-2 transition-all cursor-pointer ${
+                statusFilterMode === 'all_statuses'
+                  ? 'bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 shadow-md font-black'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              }`}
+              title="Puxar todos os produtos e pedidos independente do status (Pagos, Pendentes, Aguardando Baixa, Parciais, Enviados, Entregues e Cancelados)"
+            >
+              <div className="flex items-center gap-1.5">
+                <Package className="w-3.5 h-3.5 shrink-0" />
+                <span>Todos os Status</span>
+              </div>
+              <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                statusFilterMode === 'all_statuses' ? 'bg-slate-950/20 text-slate-950 font-bold' : 'bg-slate-900 text-emerald-400/80'
+              }`}>
+                {periodOrdersStats.allStatusesCount}
+              </span>
+            </button>
+
             {/* 1. SEM PEDIDOS PENDENTES (APENAS CONFIRMADOS) */}
             <button
               onClick={() => setStatusFilterMode('confirmed_paid')}
@@ -1187,7 +1486,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                   ? 'bg-cyan-500 text-slate-950 shadow-md font-black'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
               }`}
-              title="Mostrar apenas pedidos confirmados e pagos (exclui pedidos pendentes)"
+              title="Mostrar apenas pedidos confirmados e pagos (exclui pedidos pendentes e cancelados)"
             >
               <div className="flex items-center gap-1.5">
                 <CheckCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1200,7 +1499,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
               </span>
             </button>
 
-            {/* 2. COM PEDIDOS PENDENTES (TOTAL DE DEMANDA) */}
+            {/* 2. COM PEDIDOS PENDENTES (TOTAL DE DEMANDA ATIVA) */}
             <button
               onClick={() => setStatusFilterMode('all_active')}
               className={`px-3 py-1.5 rounded-lg font-bold flex items-center justify-between sm:justify-center gap-2 transition-all cursor-pointer ${
@@ -1208,7 +1507,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                   ? 'bg-purple-500 text-white shadow-md font-black'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
               }`}
-              title="Mostrar todos os produtos incluindo os que estão em pedidos pendentes"
+              title="Mostrar todos os pedidos ativos incluindo pendentes (exclui cancelados)"
             >
               <div className="flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 shrink-0" />
@@ -1322,16 +1621,21 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
               
               {/* Active Mode Tag */}
               <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 ${
-                statusFilterMode === 'confirmed_paid'
+                statusFilterMode === 'all_statuses'
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                  : statusFilterMode === 'confirmed_paid'
                   ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
                   : statusFilterMode === 'all_active'
                   ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
               }`}>
+                {statusFilterMode === 'all_statuses' && <Package className="w-3 h-3 text-emerald-400" />}
                 {statusFilterMode === 'confirmed_paid' && <CheckCircle className="w-3 h-3 text-cyan-400" />}
                 {statusFilterMode === 'all_active' && <Layers className="w-3 h-3 text-purple-400" />}
                 {statusFilterMode === 'pending' && <Clock className="w-3 h-3 text-amber-400" />}
-                {statusFilterMode === 'confirmed_paid'
+                {statusFilterMode === 'all_statuses'
+                  ? 'Modo: Todos os Status (Independente do Status)'
+                  : statusFilterMode === 'confirmed_paid'
                   ? 'Modo: Sem Pendentes (Apenas Confirmados)'
                   : statusFilterMode === 'all_active'
                   ? 'Modo: Com Pedidos Pendentes Incluídos'
@@ -1343,26 +1647,41 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
           {/* Quick Action Toggle Button & Search / Filters */}
           <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
             
-            {/* Quick Toggle Button between With Pending and Without Pending */}
-            {statusFilterMode === 'confirmed_paid' ? (
+            {/* Quick Toggle Button to switch to All Statuses or Confirmed */}
+            {statusFilterMode !== 'all_statuses' ? (
               <button
-                onClick={() => setStatusFilterMode('all_active')}
-                className="w-full sm:w-auto px-3 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-200 hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
-                title="Alternar para ver com os produtos em pedidos pendentes incluídos"
+                onClick={() => setStatusFilterMode('all_statuses')}
+                className="w-full sm:w-auto px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                title="Puxar todos os produtos independente do status do pedido"
               >
-                <Layers className="w-3.5 h-3.5 text-purple-400" />
-                <span>+ Ver COM Pendentes ({periodOrdersStats.pendingCount})</span>
+                <Package className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Ver TODOS os Status ({periodOrdersStats.allStatusesCount})</span>
               </button>
             ) : (
               <button
                 onClick={() => setStatusFilterMode('confirmed_paid')}
                 className="w-full sm:w-auto px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
-                title="Alternar para ver sem os produtos em pedidos pendentes"
+                title="Alternar para ver apenas pedidos confirmados (sem pendentes e cancelados)"
               >
                 <CheckCircle className="w-3.5 h-3.5 text-cyan-400" />
-                <span>✓ Ver SEM Pendentes (Confirmados)</span>
+                <span>Filtrar Confirmados ({periodOrdersStats.confirmedCount})</span>
               </button>
             )}
+
+            {/* Toggle: Include catalog products with 0 sales */}
+            <button
+              type="button"
+              onClick={() => setIncludeAllCatalogProducts((prev) => !prev)}
+              className={`w-full sm:w-auto px-3 py-2 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                includeAllCatalogProducts
+                  ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+              }`}
+              title="Incluir na listagem e exportações também os produtos do catálogo sem vendas no período (0 un.)"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>{includeAllCatalogProducts ? 'Catálogo Completo (c/ 0 un.)' : 'Incluir s/ venda (0 un.)'}</span>
+            </button>
 
             {/* Search Input */}
             <div className="relative w-full sm:w-44 flex-1 sm:flex-initial">
@@ -1454,10 +1773,11 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                       <span className="text-base sm:text-lg font-black text-cyan-300 font-mono">
                         {prod.qtySold} un.
                       </span>
-                      {statusFilterMode === 'all_active' && prod.qtyPending > 0 ? (
+                      {(statusFilterMode === 'all_active' || statusFilterMode === 'all_statuses') && (prod.qtyPending > 0 || prod.qtyCancelled > 0) ? (
                         <div className="text-[10px] text-slate-400 mt-0.5 space-y-0.5">
                           <span className="text-emerald-400 font-bold block">{prod.qtyConfirmed} conf.</span>
-                          <span className="text-purple-300 font-bold block">+{prod.qtyPending} pend.</span>
+                          {prod.qtyPending > 0 && <span className="text-purple-300 font-bold block">+{prod.qtyPending} pend.</span>}
+                          {prod.qtyCancelled > 0 && <span className="text-rose-400 font-bold block">+{prod.qtyCancelled} canc.</span>}
                         </div>
                       ) : statusFilterMode === 'pending' ? (
                         <span className="text-[10px] text-amber-400 font-bold block mt-0.5">
@@ -1475,7 +1795,7 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                       <span className="text-base sm:text-lg font-black text-emerald-400 font-mono">
                         R$ {prod.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                       </span>
-                      {statusFilterMode === 'all_active' && prod.revenuePending > 0 ? (
+                      {(statusFilterMode === 'all_active' || statusFilterMode === 'all_statuses') && (prod.revenuePending > 0 || prod.revenueCancelled > 0) ? (
                         <span className="text-[10px] text-slate-400 block mt-0.5">
                           R$ {prod.revenueConfirmed.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} conf.
                         </span>
@@ -1633,12 +1953,22 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                           R$ {prod.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                         </span>
                         
-                        {/* Pending vs Confirmed Details */}
-                        {statusFilterMode === 'all_active' && prod.qtyPending > 0 && (
-                          <div className="flex items-center gap-1.5 justify-end text-[10px] mt-0.5 font-mono">
+                        {/* Pending / Cancelled vs Confirmed Details */}
+                        {(statusFilterMode === 'all_active' || statusFilterMode === 'all_statuses') && (prod.qtyPending > 0 || prod.qtyCancelled > 0) && (
+                          <div className="flex items-center gap-1.5 justify-end text-[10px] mt-0.5 font-mono flex-wrap">
                             <span className="text-emerald-400 font-semibold">{prod.qtyConfirmed} conf.</span>
-                            <span className="text-slate-600">•</span>
-                            <span className="text-purple-300 font-semibold">+{prod.qtyPending} pend.</span>
+                            {prod.qtyPending > 0 && (
+                              <>
+                                <span className="text-slate-600">•</span>
+                                <span className="text-purple-300 font-semibold">+{prod.qtyPending} pend.</span>
+                              </>
+                            )}
+                            {prod.qtyCancelled > 0 && (
+                              <>
+                                <span className="text-slate-600">•</span>
+                                <span className="text-rose-400 font-semibold">+{prod.qtyCancelled} canc.</span>
+                              </>
+                            )}
                           </div>
                         )}
                         {statusFilterMode === 'pending' && (
@@ -2229,6 +2559,12 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                   <span className="text-emerald-400 font-bold">{productOrdersDetails.confirmedCount} conf.</span>
                   {' • '}
                   <span className="text-amber-400 font-bold">{productOrdersDetails.pendingCount} pend.</span>
+                  {productOrdersDetails.cancelledCount > 0 && (
+                    <>
+                      {' • '}
+                      <span className="text-rose-400 font-bold">{productOrdersDetails.cancelledCount} canc.</span>
+                    </>
+                  )}
                 </span>
               </div>
 
@@ -2288,6 +2624,20 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Confirmados ({productOrdersDetails.confirmedCount})</span>
                 </button>
+                {productOrdersDetails.cancelledCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setProductOrdersStatusFilter('cancelled')}
+                    className={`px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap flex items-center gap-1 cursor-pointer ${
+                      productOrdersStatusFilter === 'cancelled'
+                        ? 'bg-rose-500 text-white shadow-sm'
+                        : 'text-rose-400/90 hover:text-rose-300'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Cancelados ({productOrdersDetails.cancelledCount})</span>
+                  </button>
+                )}
               </div>
 
               {/* Search input */}
@@ -2594,12 +2944,24 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                   </div>
                 </div>
 
-                {/* Pending vs Confirmed in WhatsApp Report */}
+                {/* Order Status Filter in WhatsApp Report */}
                 <div className="space-y-1.5 p-2 rounded-xl bg-slate-900/80 border border-slate-800">
                   <span className="font-bold text-slate-200 text-xs block">
                     Tipo de Pedidos Computados:
                   </span>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilterMode('all_statuses')}
+                      className={`p-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        statusFilterMode === 'all_statuses'
+                          ? 'bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 shadow-md font-black'
+                          : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      <Package className="w-3.5 h-3.5" />
+                      <span>Todos Status ({periodOrdersStats.allStatusesCount})</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setStatusFilterMode('all_active')}
@@ -2857,7 +3219,217 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
                     ? allPeriodRankedProducts
                     : rankedProducts,
                 rankedCustomers,
-                metrics,
+                metrics: {
+                  totalRevenue: metrics.totalRevenue,
+                  totalPaid: metrics.totalPaidInCash,
+                  totalPendingBalance: metrics.totalPendingBalance,
+                  ordersCount: metrics.ordersCount,
+                  totalUnitsSold,
+                  averageTicket: metrics.averageTicket,
+                  totalDiscounts: metrics.totalDiscount,
+                  totalShipping: metrics.totalShipping,
+                  paymentMethodsBreakdown: metrics.paymentMethodsCount,
+                },
+              },
+              format
+            )
+          }
+        />
+      )}
+
+      {/* Modal: Relatório Só dos Produtos (Todos os Status) */}
+      {isProductsOnlyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto"
+          onClick={() => setIsProductsOnlyModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-2xl bg-slate-900 border border-red-500/40 rounded-2xl sm:rounded-3xl p-5 sm:p-6 text-white shadow-2xl shadow-red-950/40 my-6 flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between pb-3.5 border-b border-slate-800 shrink-0 gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-red-500/20 text-red-400 rounded-xl border border-red-500/40 shrink-0">
+                  <Package className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white tracking-tight">
+                    Relatório Só dos Produtos
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-slate-400">
+                    Todos os produtos do período ({activePeriodLabel}) — independente do status do pedido.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsProductsOnlyModalOpen(false)}
+                className="p-2 text-slate-400 hover:text-white rounded-full min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer hover:bg-slate-800 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Summary Strip & Catalog Toggle */}
+            <div className="grid grid-cols-3 gap-2.5 py-3 border-b border-slate-800 shrink-0">
+              <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Produtos</span>
+                <span className="text-base sm:text-lg font-black font-mono text-white">
+                  {productsOnlyAllStatusesList.length}
+                </span>
+              </div>
+              <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Unidades</span>
+                <span className="text-base sm:text-lg font-black font-mono text-cyan-300">
+                  {productsOnlyTotalUnits} un.
+                </span>
+              </div>
+              <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Faturamento</span>
+                <span className="text-base sm:text-lg font-black font-mono text-emerald-400">
+                  R$ {productsOnlyTotalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+
+            {/* Toggle zero-sale catalog products */}
+            <div className="py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                Incluindo todos os status (Pagos, Pendentes, Parciais, Enviados, Entregues e Cancelados)
+              </span>
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-300 select-none">
+                <input
+                  type="checkbox"
+                  checked={productsOnlyIncludeZeroSales}
+                  onChange={(e) => setProductsOnlyIncludeZeroSales(e.target.checked)}
+                  className="w-4 h-4 rounded text-red-500 bg-slate-950 border-slate-700 cursor-pointer"
+                />
+                <span>Incluir s/ venda (0 un.)</span>
+              </label>
+            </div>
+
+            {/* Products List */}
+            <div className="flex-1 overflow-y-auto py-3 space-y-2 pr-1 min-h-[200px]">
+              {productsOnlyAllStatusesList.length === 0 ? (
+                <div className="text-center py-10 bg-slate-950 rounded-2xl border border-slate-800 text-slate-500 text-xs">
+                  Nenhum produto encontrado no período selecionado.
+                </div>
+              ) : (
+                productsOnlyAllStatusesList.map((prod, idx) => (
+                  <div
+                    key={`${prod.name}-${prod.dosage}-${idx}`}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-950 border border-slate-800/90 rounded-xl"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span className="text-xs font-mono font-bold text-slate-500 w-7 shrink-0">
+                        {idx + 1}º
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-white text-xs sm:text-sm truncate">
+                            {prod.name}
+                          </span>
+                          {prod.dosage && (
+                            <span className="px-1.5 py-0.5 bg-slate-900 text-cyan-400 font-mono font-bold text-[10px] rounded border border-slate-800">
+                              {prod.dosage}
+                            </span>
+                          )}
+                        </div>
+                        {(prod.qtyPending > 0 || prod.qtyCancelled > 0) && (
+                          <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 mt-0.5">
+                            <span className="text-emerald-400">{prod.qtyConfirmed} conf.</span>
+                            {prod.qtyPending > 0 && <span className="text-purple-300">+{prod.qtyPending} pend.</span>}
+                            {prod.qtyCancelled > 0 && <span className="text-rose-400">+{prod.qtyCancelled} canc.</span>}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-sm font-black font-mono text-cyan-300 block">
+                        {prod.qtySold} un.
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-emerald-400 block">
+                        R$ {prod.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Footer Actions */}
+            <div className="pt-3.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setIsProductsOnlyPrintOpen(true)}
+                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportProductsOnlyExcel}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Baixar Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportProductsOnlyTxt}
+                  className="px-3.5 py-2 rounded-xl bg-cyan-950/70 hover:bg-cyan-900 text-cyan-300 border border-cyan-500/40 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Baixar TXT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyProductsOnly}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  {copiedProductsOnly ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-emerald-400">Copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copiar Lista</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsProductsOnlyModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-700 text-slate-300 hover:text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Impressão: Só dos Produtos (A4, 80mm, 50mm) */}
+      {isProductsOnlyPrintOpen && (
+        <ReportPrintModal
+          title="Relatório Só dos Produtos"
+          subtitle={`Período: ${activePeriodLabel} • Todos os Status`}
+          onClose={() => setIsProductsOnlyPrintOpen(false)}
+          generateHtml={(format) =>
+            buildProductsOnlySalesReportHtml(
+              {
+                storeSettings,
+                printedBy: currentUser?.name,
+                periodLabel: activePeriodLabel,
+                statusFilterLabel: 'Todos os Status (Independente do Status)',
+                rankedProducts: productsOnlyAllStatusesList,
               },
               format
             )

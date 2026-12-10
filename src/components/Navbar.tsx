@@ -89,6 +89,9 @@ export const Navbar: React.FC = () => {
     }
   };
 
+  const cleanWhatsapp = (storeSettings.whatsappNumber || '559999044871').replace(/\D/g, '') || '559999044871';
+  const whatsappHref = `https://wa.me/${cleanWhatsapp}`;
+
   return (
     <header className="sticky top-0 z-40 w-full bg-[#120b1c]/95 backdrop-blur-md border-b border-slate-800/80 transition-colors">
       {/* Top Cashier Closing / Purchases Suspended Alert Banner */}
@@ -102,16 +105,14 @@ export const Navbar: React.FC = () => {
             <span>
               {storeSettings.suspensionMessage || 'Estamos fechando o caixa no momento. As compras estão temporariamente suspensas e voltaremos em breve!'}
             </span>
-            {storeSettings.whatsappNumber && (
-              <a
-                href={`https://wa.me/${storeSettings.whatsappNumber.replace(/\D/g, '')}?text=${encodeURIComponent('Olá! Vi que o caixa do site está em fechamento no momento. Gostaria de tirar uma dúvida.')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 font-extrabold text-xs transition-colors shadow-xs ml-1"
-              >
-                Atendimento no WhatsApp
-              </a>
-            )}
+            <a
+              href={`${whatsappHref}?text=${encodeURIComponent('Olá! Vi que o caixa do site está em fechamento no momento. Gostaria de tirar uma dúvida.')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 font-extrabold text-xs transition-colors shadow-xs ml-1"
+            >
+              Atendimento no WhatsApp
+            </a>
           </div>
         </div>
       ) : storeSettings.announcementBar ? (
@@ -119,16 +120,14 @@ export const Navbar: React.FC = () => {
           <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-[11px] sm:text-xs font-semibold text-cyan-200">
             <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping inline-block" />
             <span>{storeSettings.announcementBar}</span>
-            {storeSettings.whatsappNumber && (
-              <a
-                href={`https://wa.me/${storeSettings.whatsappNumber.replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hidden md:inline-flex items-center ml-2 text-cyan-400 hover:text-white underline font-bold"
-              >
-                Falar com Farmacêutico
-              </a>
-            )}
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden md:inline-flex items-center ml-2 text-cyan-400 hover:text-white underline font-bold"
+            >
+              Falar com Farmacêutico
+            </a>
           </div>
         </div>
       ) : null}
@@ -408,12 +407,14 @@ export const Navbar: React.FC = () => {
               )}
             </button>
 
-            <button
-              onClick={() => handleNavClick('Contato')}
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
               className="py-2 text-xs xl:text-sm font-medium text-slate-300 hover:text-cyan-400 transition-colors whitespace-nowrap"
             >
               Contato
-            </button>
+            </a>
           </nav>
 
           {/* Right Action Icons: Search, User, Cart */}
@@ -608,6 +609,22 @@ export const Navbar: React.FC = () => {
                 (link.id === 'Guia de Peptídeos' && currentView === 'guide') ||
                 (activeNav === link.id && currentView === 'store');
               const Icon = link.icon;
+              if (link.id === 'Contato') {
+                return (
+                  <a
+                    key={link.id}
+                    href={whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="text-left px-3 py-2 rounded-lg font-medium text-sm transition-colors flex items-center justify-between text-emerald-300 hover:bg-slate-900"
+                  >
+                    <span className="flex items-center gap-2">
+                      {link.label} (WhatsApp)
+                    </span>
+                  </a>
+                );
+              }
               return (
                 <button
                   key={link.id}

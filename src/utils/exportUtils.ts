@@ -8,6 +8,11 @@ export interface ExportSalesReportOptions {
     dosage?: string;
     category?: string;
     qtySold: number;
+    qtyConfirmed?: number;
+    qtyPending?: number;
+    qtyCancelled?: number;
+    ordersCount?: number;
+    currentStock?: number;
     totalRevenue: number;
   }>;
   metrics: {
@@ -126,7 +131,12 @@ export function exportSalesReportToExcel(options: ExportSalesReportOptions) {
       'Nome do Produto / Peptídeo': p.name,
       'Dosagem': p.dosage || 'Padrão',
       'Categoria': p.category || 'Peptídeos',
-      'Qtd Vendida (un.)': p.qtySold,
+      'Qtd Total (un.)': p.qtySold,
+      'Qtd Confirmada (un.)': p.qtyConfirmed ?? p.qtySold,
+      'Qtd Pendente (un.)': p.qtyPending ?? 0,
+      'Qtd Cancelada (un.)': p.qtyCancelled ?? 0,
+      'Nº Pedidos': p.ordersCount ?? '—',
+      'Estoque Atual (un.)': p.currentStock !== undefined ? p.currentStock : '—',
       'Preço Médio (R$)': Number(unitPrice.toFixed(2)),
       'Faturamento Total (R$)': Number(p.totalRevenue.toFixed(2)),
       '% do Volume Vendido': sharePct,
@@ -139,6 +149,11 @@ export function exportSalesReportToExcel(options: ExportSalesReportOptions) {
     { wch: 35 },
     { wch: 15 },
     { wch: 18 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 12 },
     { wch: 18 },
     { wch: 18 },
     { wch: 22 },
@@ -367,8 +382,16 @@ export function exportSalesReportToTxt(options: ExportSalesReportOptions) {
       const pct = ((prod.qtySold / totalUnits) * 100).toFixed(1);
       const unitPrice = prod.qtySold > 0 ? prod.totalRevenue / prod.qtySold : 0;
 
+      const statusParts: string[] = [];
+      if ((prod.qtyPending ?? 0) > 0 || (prod.qtyCancelled ?? 0) > 0) {
+        statusParts.push(`Conf: ${prod.qtyConfirmed ?? 0}`);
+        if ((prod.qtyPending ?? 0) > 0) statusParts.push(`Pend: ${prod.qtyPending}`);
+        if ((prod.qtyCancelled ?? 0) > 0) statusParts.push(`Canc: ${prod.qtyCancelled}`);
+      }
+      const breakdownStr = statusParts.length > 0 ? ` [${statusParts.join(' | ')}]` : '';
+
       text += `${pos} ${prod.name}${dosageStr}\n`;
-      text += `     Quantidade: ${prod.qtySold} un. (${pct}% do volume) | Preço Médio: ${formatCurrency(unitPrice)} | Receita: ${formatCurrency(prod.totalRevenue)}\n`;
+      text += `     Quantidade: ${prod.qtySold} un. (${pct}% do volume)${breakdownStr} | Preço Médio: ${formatCurrency(unitPrice)} | Receita: ${formatCurrency(prod.totalRevenue)}\n`;
     });
   }
   text += `\n${subline}\n\n`;
@@ -935,3 +958,193 @@ export function exportProductsReportToExcel(
   XLSX.writeFile(wb, filename);
   return filename;
 }
+
+export interface ExportProductsOnlyOptions {
+  rankedProducts: Array<{
+    name: string;
+    dosage?: string;
+    category?: string;
+    qtySold: number;
+    qtyConfirmed?: number;
+    qtyPending?: number;
+    qtyCancelled?: number;
+    ordersCount?: number;
+    currentStock?: number;
+    totalRevenue: number;
+  }>;
+  timeFilterLabel: string;
+  statusFilterLabel: string;
+  storeName?: string;
+}
+
+/**
+ * Exports a clean Excel (.xlsx) report containing ONLY products (all statuses).
+ */
+export function exportProductsOnlySalesReportToExcel(options: ExportProductsOnlyOptions) {
+  const {
+    rankedProducts,
+    timeFilterLabel,
+    statusFilterLabel,
+    storeName = 'Glow Slim Peptide',
+  } = options;
+
+  const wb = XLSX.utils.book_new();
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('pt-BR').replace(/\//g, '-');
+  const timeStr = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
+
+  const totalUnits = rankedProducts.reduce((acc, p) => acc + (p.qtySold || 0), 0);
+  const totalConfirmed = rankedProducts.reduce((acc, p) => acc + (p.qtyConfirmed ?? p.qtySold ?? 0), 0);
+  const totalPending = rankedProducts.reduce((acc, p) => acc + (p.qtyPending ?? 0), 0);
+  const totalCancelled = rankedProducts.reduce((acc, p) => acc + (p.qtyCancelled ?? 0), 0);
+  const totalRevenue = rankedProducts.reduce((acc, p) => acc + (p.totalRevenue || 0), 0);
+  const unitDivisor = totalUnits > 0 ? totalUnits : 1;
+
+  const headerRows: any[][] = [
+    [`${storeName.toUpperCase()} - RELATÓRIO SÓ DOS PRODUTOS`],
+    ['Período:', timeFilterLabel, 'Filtro:', statusFilterLabel],
+    ['Emitido em:', now.toLocaleString('pt-BR'), 'Total Itens:', `${rankedProducts.length} produtos | ${totalUnits} un.`],
+    [],
+    [
+      'Posição',
+      'Produto',
+      'Dosagem',
+      'Categoria',
+      'Qtd Total (un.)',
+      'Confirmada (un.)',
+      'Pendente (un.)',
+      'Cancelada (un.)',
+      'Nº Pedidos',
+      'Estoque Atual',
+      'Preço Médio (R$)',
+      'Faturamento (R$)',
+      '% Volume',
+    ],
+  ];
+
+  rankedProducts.forEach((p, idx) => {
+    const unitPrice = p.qtySold > 0 ? p.totalRevenue / p.qtySold : 0;
+    const sharePct = `${((p.qtySold / unitDivisor) * 100).toFixed(1)}%`;
+    headerRows.push([
+      `${idx + 1}º`,
+      p.name,
+      p.dosage || 'Padrão',
+      p.category || 'Geral',
+      p.qtySold,
+      p.qtyConfirmed ?? p.qtySold,
+      p.qtyPending ?? 0,
+      p.qtyCancelled ?? 0,
+      p.ordersCount ?? 0,
+      p.currentStock !== undefined ? p.currentStock : '—',
+      Number(unitPrice.toFixed(2)),
+      Number(p.totalRevenue.toFixed(2)),
+      sharePct,
+    ]);
+  });
+
+  headerRows.push([
+    'TOTAL',
+    `${rankedProducts.length} produto(s)`,
+    '',
+    '',
+    totalUnits,
+    totalConfirmed,
+    totalPending,
+    totalCancelled,
+    '',
+    '',
+    '',
+    Number(totalRevenue.toFixed(2)),
+    '100%',
+  ]);
+
+  const ws = XLSX.utils.aoa_to_sheet(headerRows);
+  ws['!cols'] = [
+    { wch: 9 },
+    { wch: 34 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 15 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 15 },
+    { wch: 11 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 11 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Só Produtos');
+
+  const safePeriod = timeFilterLabel.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const filename = `relatorio_so_produtos_${safePeriod}_${dateStr}_${timeStr}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  return filename;
+}
+
+/**
+ * Exports a clean TXT report containing ONLY products (all statuses).
+ */
+export function exportProductsOnlySalesReportToTxt(options: ExportProductsOnlyOptions) {
+  const {
+    rankedProducts,
+    timeFilterLabel,
+    statusFilterLabel,
+    storeName = 'Glow Slim Peptide',
+  } = options;
+
+  const nowFormatted = new Date().toLocaleString('pt-BR');
+  const totalUnits = rankedProducts.reduce((acc, p) => acc + (p.qtySold || 0), 0);
+  const totalRevenue = rankedProducts.reduce((acc, p) => acc + (p.totalRevenue || 0), 0);
+  const line = '═'.repeat(76);
+  const subline = '─'.repeat(76);
+
+  let text = `${line}\n`;
+  text += `  ${storeName.toUpperCase()} — RELATÓRIO SÓ DOS PRODUTOS\n`;
+  text += `${line}\n`;
+  text += `Emissão:           ${nowFormatted}\n`;
+  text += `Período:           ${timeFilterLabel}\n`;
+  text += `Filtro de Status:  ${statusFilterLabel}\n`;
+  text += `Produtos Listados: ${rankedProducts.length} itens\n`;
+  text += `Total de Unidades: ${totalUnits} un.\n`;
+  text += `Faturamento Total: ${formatCurrency(totalRevenue)}\n`;
+  text += `${subline}\n\n`;
+
+  if (rankedProducts.length === 0) {
+    text += `Nenhum produto encontrado no período selecionado.\n`;
+  } else {
+    rankedProducts.forEach((p, idx) => {
+      const pos = `${idx + 1}º`.padStart(4);
+      const dosageStr = p.dosage ? ` (${p.dosage})` : '';
+      const breakdownParts: string[] = [];
+      if ((p.qtyPending ?? 0) > 0 || (p.qtyCancelled ?? 0) > 0) {
+        breakdownParts.push(`Conf: ${p.qtyConfirmed ?? 0}`);
+        if ((p.qtyPending ?? 0) > 0) breakdownParts.push(`Pend: ${p.qtyPending}`);
+        if ((p.qtyCancelled ?? 0) > 0) breakdownParts.push(`Canc: ${p.qtyCancelled}`);
+      }
+      const breakdownStr = breakdownParts.length > 0 ? ` [${breakdownParts.join(' | ')}]` : '';
+      text += `${pos} ${p.name}${dosageStr} — ${p.qtySold} un.${breakdownStr} | ${formatCurrency(p.totalRevenue)}\n`;
+    });
+  }
+
+  text += `\n${line}\n`;
+  text += `TOTAL GERAL: ${totalUnits} un. | ${formatCurrency(totalRevenue)}\n`;
+  text += `${line}\n`;
+
+  const bom = '\uFEFF';
+  const blob = new Blob([bom + text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const safePeriod = timeFilterLabel.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const dateStr = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
+  const filename = `relatorio_so_produtos_${safePeriod}_${dateStr}.txt`;
+
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return filename;
+}
+

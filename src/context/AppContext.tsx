@@ -78,6 +78,28 @@ const BRAND_NAME = 'Glow Imports Farma';
 const LEGACY_BRAND_RE = /glow\s*slim\s*peptide\s*imports|peptide\s*imports\s*farma|peptide\s*imports|glow\s*slim/gi;
 const LEGACY_URL_RE = /peptideimports\.vercel\.app|peptideimportsfarma\.com\.br/gi;
 
+export const OFFICIAL_WHATSAPP_NUMBER = '559999044871';
+export const OFFICIAL_WHATSAPP_DISPLAY = '+55 99 9904-4871';
+const WHATSAPP_MIGRATION_VERSION = 2;
+
+function normalizeStoreWhatsApp(settings: StoreSettings): StoreSettings {
+  const digits = (settings.whatsappNumber || '').replace(/\D/g, '');
+  const needsMigration =
+    settings.whatsappVersion !== WHATSAPP_MIGRATION_VERSION ||
+    !digits ||
+    digits === '5511993456789';
+
+  if (needsMigration) {
+    return {
+      ...settings,
+      whatsappNumber: OFFICIAL_WHATSAPP_NUMBER,
+      whatsappDisplay: OFFICIAL_WHATSAPP_DISPLAY,
+      whatsappVersion: WHATSAPP_MIGRATION_VERSION,
+    };
+  }
+  return settings;
+}
+
 /**
  * Replaces legacy brand names/URLs still stored in the database settings
  * (e.g. storeName "Peptide Imports Farma") with the current brand.
@@ -92,6 +114,11 @@ export function applyCurrentBrand(settings: StoreSettings): StoreSettings {
     out[key] = v;
   }
   if (!out.storeName || !String(out.storeName).trim()) out.storeName = BRAND_NAME.toUpperCase();
+  const waDigits = String(out.whatsappNumber || '').replace(/\D/g, '');
+  if (!waDigits || waDigits === '5511993456789') {
+    out.whatsappNumber = OFFICIAL_WHATSAPP_NUMBER;
+    out.whatsappDisplay = OFFICIAL_WHATSAPP_DISPLAY;
+  }
   return out as StoreSettings;
 }
 
@@ -1104,10 +1131,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const { data: settData, error: settErr } = await supabase.from('store_settings').select('*').eq('id', 'config').maybeSingle();
           if (!settErr && settData) {
             const mapped = mapDBToSettings(settData);
+            let needsSupabaseUpdate = false;
+            if (!mapped.storeName || mapped.storeName.toUpperCase().includes('PEPTIDE IMPORTS') || mapped.storeName === 'PEPTIDE IMPORTS FARMA' || mapped.storeName === 'Peptide Imports Farma') {
+              mapped.storeName = 'Glow Slim Peptide';
+              needsSupabaseUpdate = true;
+            }
+            const sbDigits = (mapped.whatsappNumber || '').replace(/\D/g, '');
+            const alreadyMigratedSb = localStorage.getItem('peptide_wa_migrated_v2') === '1';
+            if (!sbDigits || sbDigits === '5511993456789' || (!alreadyMigratedSb && sbDigits !== OFFICIAL_WHATSAPP_NUMBER)) {
+              mapped.whatsappNumber = OFFICIAL_WHATSAPP_NUMBER;
+              mapped.whatsappDisplay = OFFICIAL_WHATSAPP_DISPLAY;
+              needsSupabaseUpdate = true;
+            }
+            localStorage.setItem('peptide_wa_migrated_v2', '1');
+            if (needsSupabaseUpdate) {
+              await supabase.from('store_settings').upsert(mapSettingsToDB({ ...INITIAL_SETTINGS, ...mapped }));
+            }
             setStoreSettings((prev) => ({
               ...INITIAL_SETTINGS,
               ...prev,
               ...mapped,
+              whatsappVersion: WHATSAPP_MIGRATION_VERSION,
               purchasesSuspended: settData.purchases_suspended !== undefined && settData.purchases_suspended !== null
                 ? Boolean(settData.purchases_suspended)
                 : Boolean(prev.purchasesSuspended),
@@ -1284,7 +1328,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const { data } = await supabase.from('store_settings').select('*').eq('id', 'config').maybeSingle();
             if (data) {
               const mapped = mapDBToSettings(data);
-              setStoreSettings((prev) => ({ ...prev, ...mapped }));
+              const digits = (mapped.whatsappNumber || '').replace(/\D/g, '');
+              if (!digits || digits === '5511993456789') {
+                mapped.whatsappNumber = OFFICIAL_WHATSAPP_NUMBER;
+                mapped.whatsappDisplay = OFFICIAL_WHATSAPP_DISPLAY;
+              }
+              setStoreSettings((prev) => ({ ...prev, ...mapped, whatsappVersion: WHATSAPP_MIGRATION_VERSION }));
             }
           })
           .subscribe();
@@ -1348,12 +1397,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, () => {});
 
       // Direct initial hydration of settings from Firebase Firestore
+      let whatsappMigratedInFirestore = false;
+      const syncMigratedWhatsAppToFirestore = (raw: StoreSettings) => {
+        if (whatsappMigratedInFirestore) return;
+        const digits = (raw.whatsappNumber || '').replace(/\D/g, '');
+        if (raw.whatsappVersion !== WHATSAPP_MIGRATION_VERSION || !digits || digits === '5511993456789') {
+          whatsappMigratedInFirestore = true;
+          setDoc(
+            doc(db, 'settings', 'config'),
+            {
+              whatsappNumber: OFFICIAL_WHATSAPP_NUMBER,
+              whatsappDisplay: OFFICIAL_WHATSAPP_DISPLAY,
+              whatsappVersion: WHATSAPP_MIGRATION_VERSION,
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+      };
+
       getDoc(doc(db, 'settings', 'config'))
         .then((docSnap) => {
           if (docSnap.exists()) {
             const data = docSnap.data() as StoreSettings;
+            syncMigratedWhatsAppToFirestore(data);
             setStoreSettings((prev) => {
-              const merged: StoreSettings = {
+              const merged: StoreSettings = normalizeStoreWhatsApp({
                 ...INITIAL_SETTINGS,
                 ...prev,
                 ...data,
@@ -1362,7 +1430,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 suspensionMessage: data.suspensionMessage || prev.suspensionMessage || INITIAL_SETTINGS.suspensionMessage,
                 suspensionEstimatedReturn: data.suspensionEstimatedReturn || prev.suspensionEstimatedReturn || INITIAL_SETTINGS.suspensionEstimatedReturn,
                 deliveryFee: typeof data.deliveryFee === 'number' ? data.deliveryFee : prev.deliveryFee,
-              };
+              });
               localStorage.setItem('peptide_settings', JSON.stringify(merged));
               return merged;
             });
@@ -1373,8 +1441,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubSettings = onSnapshot(doc(db, 'settings', 'config'), async (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data() as StoreSettings;
+          syncMigratedWhatsAppToFirestore(data);
           setStoreSettings((prev) => {
-            const merged: StoreSettings = {
+            const merged: StoreSettings = normalizeStoreWhatsApp({
               ...INITIAL_SETTINGS,
               ...prev,
               ...data,
@@ -1383,14 +1452,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               suspensionMessage: data.suspensionMessage || prev.suspensionMessage || INITIAL_SETTINGS.suspensionMessage,
               suspensionEstimatedReturn: data.suspensionEstimatedReturn || prev.suspensionEstimatedReturn || INITIAL_SETTINGS.suspensionEstimatedReturn,
               deliveryFee: typeof data.deliveryFee === 'number' ? data.deliveryFee : prev.deliveryFee,
-            };
+            });
             localStorage.setItem('peptide_settings', JSON.stringify(merged));
             return merged;
           });
         } else {
           try {
             const current = localStorage.getItem('peptide_settings');
-            const toSave = current ? JSON.parse(current) : INITIAL_SETTINGS;
+            const toSave = normalizeStoreWhatsApp(current ? JSON.parse(current) : INITIAL_SETTINGS);
             await setDoc(doc(db, 'settings', 'config'), cleanUndefinedForFirestore(toSave), { merge: true });
           } catch (e) {
             console.log('Error initializing settings in Firestore:', e);
@@ -1610,11 +1679,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        return {
+        if (!parsed.storeName || parsed.storeName.toUpperCase().includes('PEPTIDE IMPORTS') || parsed.storeName === 'PEPTIDE IMPORTS FARMA' || parsed.storeName === 'Peptide Imports Farma') {
+          parsed.storeName = 'Glow Slim Peptide';
+        }
+        if (!parsed.heroTitle || parsed.heroTitle === 'PEPTÍDEOS') {
+          parsed.heroTitle = 'GLOW SLIM';
+        }
+        if (!parsed.heroSubtitle || parsed.heroSubtitle === 'IMPORTADOS') {
+          parsed.heroSubtitle = 'PEPTIDE';
+        }
+        return normalizeStoreWhatsApp({
           ...INITIAL_SETTINGS,
           ...parsed,
           deliveryFee: typeof parsed.deliveryFee === 'number' && parsed.deliveryFee !== 100 ? parsed.deliveryFee : 0.00,
-        };
+        });
       } catch {
         return { ...INITIAL_SETTINGS, deliveryFee: 0.00 };
       }
@@ -1766,15 +1844,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updated = {
         ...prev,
         ...newSettings,
+        whatsappVersion: WHATSAPP_MIGRATION_VERSION,
         deliveryFee: typeof newSettings.deliveryFee === 'number' ? newSettings.deliveryFee : prev.deliveryFee,
       };
       localStorage.setItem('peptide_settings', JSON.stringify(updated));
+      localStorage.setItem('peptide_wa_migrated_v2', '1');
       return updated;
     });
     showToast('Configurações da loja atualizadas com sucesso!');
 
     try {
       await setDoc(doc(db, 'settings', 'config'), cleanUndefinedForFirestore(updated), { merge: true });
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.from('store_settings').upsert(mapSettingsToDB(updated));
+      }
     } catch (e) {
       console.log('Error saving settings to Firestore:', e);
     }
@@ -2832,12 +2916,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const merged: StoreSettings = {
         ...storeSettings,
         ...(customSettings || {}),
+        whatsappVersion: WHATSAPP_MIGRATION_VERSION,
         purchasesSuspended: customSettings?.purchasesSuspended !== undefined 
           ? Boolean(customSettings.purchasesSuspended) 
           : Boolean(storeSettings.purchasesSuspended),
       };
       setStoreSettings(merged);
       localStorage.setItem('peptide_settings', JSON.stringify(merged));
+      localStorage.setItem('peptide_wa_migrated_v2', '1');
 
       // 1. Primary write to Firebase Firestore
       await setDoc(doc(db, 'settings', 'config'), cleanUndefinedForFirestore(merged), { merge: true });

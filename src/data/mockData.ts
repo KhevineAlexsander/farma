@@ -1532,8 +1532,9 @@ export const INITIAL_COUPONS: Coupon[] = [
 
 export const INITIAL_SETTINGS: StoreSettings = {
   storeName: 'GLOW IMPORTS FARMA',
-  whatsappNumber: '5511993456789',
-  whatsappDisplay: '(11) 99345-6789',
+  whatsappNumber: '559999044871',
+  whatsappDisplay: '+55 99 9904-4871',
+  whatsappVersion: 2,
   supportEmail: 'contato@peptideimports.com.br',
   heroBadge: 'PEPTÍDEOS IMPORTADOS COM LAUDO HPLC',
   heroTitle: 'PEPTÍDEOS',
