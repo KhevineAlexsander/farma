@@ -58,9 +58,13 @@ const orderSessionKey = (order: Order): string =>
 
 export interface ClosedOrdersTabProps {
   onReturnToOrders?: () => void;
+  onNavigateToReopenedOrders?: () => void;
 }
 
-export const ClosedOrdersTab: React.FC<ClosedOrdersTabProps> = ({ onReturnToOrders }) => {
+export const ClosedOrdersTab: React.FC<ClosedOrdersTabProps> = ({
+  onReturnToOrders,
+  onNavigateToReopenedOrders,
+}) => {
   const {
     orders,
     cashRegisterSessions,
@@ -713,6 +717,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
         setSessionToReopen(null);
         setReopenPassword('');
         setSelectedSessionId('all');
+        onNavigateToReopenedOrders?.();
       } else {
         setReopenError(res.message);
       }
@@ -1030,7 +1035,7 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
                       setReopenError(null);
                     }}
                     className="px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                    title="Reabrir este caixa e retornar todos os pedidos para o painel de pedidos ativos (requer senha 8817)"
+                    title="Reabrir este caixa na aba Caixas reabertos (sem misturar com pedidos atuais; requer senha 8817)"
                   >
                     <Unlock className="w-3.5 h-3.5" />
                     <span>Reabrir Este Caixa</span>
@@ -1983,10 +1988,10 @@ ${order.notes ? `📝 *Observações:* ${order.notes}\n` : ''}Atenciosamente,
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Esta ação desfaz o fechamento deste caixa e traz todos os{' '}
+              Esta ação desfaz o fechamento deste caixa e move todos os{' '}
               <strong>{sessionToReopen.totalOrders} pedidos</strong> (totalizando{' '}
               <strong className="text-cyan-400">R$ {sessionToReopen.totalRevenue.toFixed(2).replace('.', ',')}</strong>)
-              de volta para o painel de pedidos ativos.
+              para a aba <strong className="text-orange-300">Caixas reabertos</strong>, sem misturar com os pedidos abertos atuais.
             </p>
 
             <div className="space-y-1.5 pt-1">

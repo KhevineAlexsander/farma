@@ -74,6 +74,11 @@ export interface Order {
   closedAt?: string; // Data e hora do fechamento do caixa
   closedSessionId?: string; // ID da sessão de caixa (ex: caixa-1727500000000)
   closedSessionName?: string; // Nome legível do caixa fechado (ex: Caixa #1 - 28/09/2026 14:30)
+  isReopened?: boolean; // Se o pedido pertence a um caixa fechado que foi reaberto
+  reopenedAt?: string; // Data e hora da reabertura do caixa
+  reopenedBy?: string; // Operador que reabriu o caixa
+  reopenedSessionId?: string; // ID da sessão de caixa reaberta
+  reopenedSessionName?: string; // Nome legível da sessão de caixa reaberta
   history?: OrderHistoryEntry[]; // Registro de cada alteração no pedido (data/hora, operador, o que mudou)
 }
 
@@ -96,6 +101,8 @@ export interface CashRegisterSession {
   name: string;
   closedAt: string;
   closedBy?: string;
+  reopenedAt?: string;
+  reopenedBy?: string;
   totalOrders: number;
   totalRevenue: number;
   totalPaid: number;

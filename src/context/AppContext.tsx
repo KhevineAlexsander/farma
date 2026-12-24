@@ -326,6 +326,11 @@ function mergeOrderHelper(existing: Order, incoming: Order): Order {
     ? incoming.remainingAmount 
     : (existing.remainingAmount !== undefined ? existing.remainingAmount : (isPaid ? 0 : undefined));
 
+  const resolvedIsClosed = incoming.isClosed !== undefined ? incoming.isClosed : existing.isClosed;
+  const resolvedIsReopened = incoming.isReopened !== undefined
+    ? incoming.isReopened
+    : (resolvedIsClosed ? false : existing.isReopened);
+
   return {
     ...existing,
     ...incoming,
@@ -339,11 +344,16 @@ function mergeOrderHelper(existing: Order, incoming: Order): Order {
     paidAmount,
     remainingAmount,
     trackingCode: incoming.trackingCode || existing.trackingCode,
-    notes: incoming.notes || existing.notes,
-    isClosed: incoming.isClosed !== undefined ? incoming.isClosed : existing.isClosed,
-    closedAt: incoming.closedAt || existing.closedAt,
-    closedSessionId: incoming.closedSessionId || existing.closedSessionId,
-    closedSessionName: incoming.closedSessionName || existing.closedSessionName,
+    notes: incoming.notes !== undefined ? incoming.notes : existing.notes,
+    isClosed: resolvedIsClosed,
+    closedAt: resolvedIsClosed === false ? undefined : (incoming.closedAt || existing.closedAt),
+    closedSessionId: resolvedIsClosed === false ? undefined : (incoming.closedSessionId || existing.closedSessionId),
+    closedSessionName: resolvedIsClosed === false ? undefined : (incoming.closedSessionName || existing.closedSessionName),
+    isReopened: resolvedIsReopened,
+    reopenedAt: resolvedIsReopened === false ? undefined : (incoming.reopenedAt || existing.reopenedAt),
+    reopenedBy: resolvedIsReopened === false ? undefined : (incoming.reopenedBy || existing.reopenedBy),
+    reopenedSessionId: resolvedIsReopened === false ? undefined : (incoming.reopenedSessionId || existing.reopenedSessionId),
+    reopenedSessionName: resolvedIsReopened === false ? undefined : (incoming.reopenedSessionName || existing.reopenedSessionName),
     updatedAt: incoming.updatedAt || existing.updatedAt || new Date().toISOString(),
     // Supabase rows carry no history; union keeps every entry from any source.
     history: mergeOrderHistory(existing.history, incoming.history),
@@ -426,9 +436,11 @@ interface AppContextType {
   clearAllFinances: () => Promise<void>;
   refreshSalesData: (silent?: boolean) => Promise<{ success: boolean; count: number }>;
   cashRegisterSessions: CashRegisterSession[];
+  reopenedCashSessions: CashRegisterSession[];
   closeCashRegister: (password: string, notes?: string) => Promise<{ success: boolean; message: string; session?: CashRegisterSession }>;
   reopenOrderInActiveSession: (orderId: string) => Promise<boolean>;
   reopenEntireCashSession: (sessionId: string, password: string) => Promise<{ success: boolean; message: string }>;
+  recloseReopenedCashSession: (sessionId: string, password: string) => Promise<{ success: boolean; message: string }>;
   migrateClosedOrdersToSupabase: () => Promise<{ success: boolean; message: string }>;
   clearClosedOrderManually: (
     orderId: string,
@@ -1612,6 +1624,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev.forEach((s) => s?.id && byId.set(s.id, s));
           return Array.from(byId.values()).sort(
             (a, b) => (new Date(b.closedAt).getTime() || 0) - (new Date(a.closedAt).getTime() || 0)
+          );
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  // --- Reopened Cash Register Sessions (Caixas Reabertos) State ---
+  const [reopenedCashSessions, setReopenedCashSessions] = useState<CashRegisterSession[]>(() => {
+    const saved = localStorage.getItem('peptide_reopened_sessions');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    localStorage.setItem('peptide_reopened_sessions', JSON.stringify(reopenedCashSessions));
+  }, [reopenedCashSessions]);
+
+  useEffect(() => {
+    getDoc(doc(db, 'settings', 'reopened_sessions'))
+      .then((snap) => {
+        const remote = snap.exists() ? (snap.data()?.sessions as CashRegisterSession[] | undefined) : undefined;
+        if (!Array.isArray(remote) || remote.length === 0) return;
+        setReopenedCashSessions((prev) => {
+          const byId = new Map<string, CashRegisterSession>();
+          remote.forEach((s) => s?.id && byId.set(s.id, s));
+          prev.forEach((s) => s?.id && byId.set(s.id, s));
+          return Array.from(byId.values()).sort(
+            (a, b) => (new Date(b.reopenedAt || b.closedAt).getTime() || 0) - (new Date(a.reopenedAt || a.closedAt).getTime() || 0)
           );
         });
       })
@@ -4396,7 +4441,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteOrder = async (orderId: string): Promise<boolean> => {
     const orderBeingDeleted = orders.find((o) => o.id === orderId);
 
-    // 0. If the order belongs to a closed cash session, subtract it from that session's totals
+    // 0. If the order belongs to a closed or reopened cash session, subtract it from that session's totals
     if (orderBeingDeleted?.closedSessionId) {
       const t = orderBeingDeleted;
       const isOrderPaid = t.status === 'Pago' || t.status === 'Entregue' || t.status === 'Enviado';
@@ -4418,6 +4463,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         localStorage.setItem('peptide_cash_sessions', JSON.stringify(updatedSessions));
         setDoc(doc(db, 'settings', 'cash_sessions'), { sessions: updatedSessions }, { merge: true }).catch(() => {});
+      } catch {}
+    }
+
+    if (orderBeingDeleted?.reopenedSessionId) {
+      const t = orderBeingDeleted;
+      const isOrderPaid = t.status === 'Pago' || t.status === 'Entregue' || t.status === 'Enviado';
+      const isCancelled = t.status === 'Cancelado';
+      const orderPaid = t.paidAmount !== undefined ? t.paidAmount : (isOrderPaid ? t.total : 0);
+      const orderPending = t.remainingAmount !== undefined ? t.remainingAmount : (!isOrderPaid && !isCancelled ? t.total : 0);
+      const updatedReopened = reopenedCashSessions
+        .map((session) => {
+          if (session.id !== t.reopenedSessionId) return session;
+          return {
+            ...session,
+            totalOrders: Math.max(0, (session.totalOrders || 1) - 1),
+            totalRevenue: isCancelled ? session.totalRevenue : Math.max(0, Number(((session.totalRevenue || 0) - (t.total || 0)).toFixed(2))),
+            totalPaid: Math.max(0, Number(((session.totalPaid || 0) - (orderPaid || 0)).toFixed(2))),
+            totalPending: Math.max(0, Number(((session.totalPending || 0) - (orderPending || 0)).toFixed(2))),
+            orderIds: (session.orderIds || []).filter((id) => id !== orderId),
+          };
+        })
+        .filter((s) => s.totalOrders > 0);
+      setReopenedCashSessions(updatedReopened);
+      try {
+        localStorage.setItem('peptide_reopened_sessions', JSON.stringify(updatedReopened));
+        setDoc(doc(db, 'settings', 'reopened_sessions'), { sessions: updatedReopened }, { merge: true }).catch(() => {});
       } catch {}
     }
 
@@ -4524,8 +4595,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, message: 'Senha incorreta! Digite a senha 8817 para fechar o caixa.' };
     }
 
-    // Get all orders that are currently in the active period
-    const activeOrders = orders.filter((o) => !o.isClosed && !o.closedAt);
+    // Get all orders that are currently in the active period (never include closed or reopened sessions)
+    const activeOrders = orders.filter((o) => !o.isClosed && !o.closedAt && !o.isReopened);
     if (activeOrders.length === 0) {
       return {
         success: false,
@@ -4655,6 +4726,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             closedAt: undefined,
             closedSessionId: undefined,
             closedSessionName: undefined,
+            isReopened: false,
+            reopenedAt: undefined,
+            reopenedBy: undefined,
+            reopenedSessionId: undefined,
+            reopenedSessionName: undefined,
           },
           currentUser?.name || 'Administrador',
           'Pedido reaberto no caixa ativo'
@@ -4876,6 +4952,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closedAt: targetSession.closedAt || isoTimestamp,
         closedSessionId: targetSession.id,
         closedSessionName: targetSession.name,
+        isReopened: false,
+        reopenedAt: undefined,
+        reopenedBy: undefined,
+        reopenedSessionId: undefined,
+        reopenedSessionName: undefined,
         updatedAt: isoTimestamp,
       },
       currentUser?.name || 'Administrador',
@@ -4971,12 +5052,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, message: 'Sessão de caixa não encontrada.' };
     }
 
+    const sessionOrders = orders.filter((o) => (o.isClosed || o.closedAt) && belongsToSession(o));
     const sessionOrderIds = new Set([
       ...(session?.orderIds || []),
-      ...orders.filter((o) => (o.isClosed || o.closedAt) && belongsToSession(o)).map((o) => o.id),
+      ...sessionOrders.map((o) => o.id),
     ]);
-    const sessionName = session?.name || orders.find(belongsToSession)?.closedSessionName || 'Caixa Fechado';
+    const sessionName = session?.name || sessionOrders[0]?.closedSessionName || 'Caixa Fechado';
+    const resolvedSessionId = session?.id || sessionOrders[0]?.closedSessionId || sessionId;
+    const reopenedAtIso = new Date().toISOString();
     const reopenedBy = currentUser?.name || 'Administrador';
+    const originalClosedAt = session?.closedAt || sessionOrders[0]?.closedAt || reopenedAtIso;
+
+    let totalRevenue = 0;
+    let totalPaid = 0;
+    let totalPending = 0;
+    sessionOrders.forEach((o) => {
+      if (o.status === 'Cancelado') return;
+      totalRevenue += Number(o.total || 0);
+      const isOrderPaid = o.status === 'Pago' || o.status === 'Entregue' || o.status === 'Enviado';
+      const paid = o.paidAmount !== undefined ? o.paidAmount : (isOrderPaid ? o.total : 0);
+      const pending = o.remainingAmount !== undefined ? o.remainingAmount : (!isOrderPaid ? o.total : 0);
+      totalPaid += Number(paid || 0);
+      totalPending += Number(pending || 0);
+    });
+
+    const reopenedSessionObj: CashRegisterSession = {
+      id: resolvedSessionId,
+      name: sessionName,
+      closedAt: originalClosedAt,
+      closedBy: session?.closedBy,
+      reopenedAt: reopenedAtIso,
+      reopenedBy,
+      notes: session?.notes,
+      totalOrders: sessionOrders.length || session?.totalOrders || 0,
+      totalRevenue: Number(totalRevenue.toFixed(2)),
+      totalPaid: Number(totalPaid.toFixed(2)),
+      totalPending: Number(totalPending.toFixed(2)),
+      orderIds: Array.from(sessionOrderIds),
+    };
+
     const updatedOrders = orders.map((o) => {
       if (sessionOrderIds.has(o.id) || belongsToSession(o)) {
         return withHistory(
@@ -4987,9 +5101,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             closedAt: undefined,
             closedSessionId: undefined,
             closedSessionName: undefined,
+            isReopened: true,
+            reopenedAt: reopenedAtIso,
+            reopenedBy,
+            reopenedSessionId: resolvedSessionId,
+            reopenedSessionName: sessionName,
           },
           reopenedBy,
-          `Caixa reaberto (${sessionName})`
+          `Caixa reaberto em Caixas reabertos (${sessionName})`
         );
       }
       return o;
@@ -4999,9 +5118,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOrders(updatedOrders);
     localStorage.setItem('peptide_orders', JSON.stringify(updatedOrders));
 
-    const updatedSessions = cashRegisterSessions.filter((s) => s.id !== sessionId);
+    const updatedSessions = cashRegisterSessions.filter((s) => s.id !== sessionId && s.id !== resolvedSessionId);
     setCashRegisterSessions(updatedSessions);
     localStorage.setItem('peptide_cash_sessions', JSON.stringify(updatedSessions));
+
+    const updatedReopenedSessions = [
+      reopenedSessionObj,
+      ...reopenedCashSessions.filter((s) => s.id !== resolvedSessionId && s.id !== sessionId),
+    ];
+    setReopenedCashSessions(updatedReopenedSessions);
+    localStorage.setItem('peptide_reopened_sessions', JSON.stringify(updatedReopenedSessions));
 
     try {
       const supabase = getSupabaseClient();
@@ -5020,18 +5146,156 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             closedAt: null,
             closedSessionId: null,
             closedSessionName: null,
+            isReopened: true,
+            reopenedAt: reopenedAtIso,
+            reopenedBy,
+            reopenedSessionId: resolvedSessionId,
+            reopenedSessionName: sessionName,
             history: cleanUndefinedForFirestore(historyById.get(String(ordId)) || []),
           },
           { merge: true }
         ).catch(() => {});
       }
       await setDoc(doc(db, 'settings', 'cash_sessions'), { sessions: updatedSessions }, { merge: true }).catch(() => {});
+      await setDoc(doc(db, 'settings', 'reopened_sessions'), { sessions: updatedReopenedSessions }, { merge: true }).catch(() => {});
     } catch (e) {
       console.warn('Reopen session sync note:', e);
     }
 
-    showToast(`🔓 Caixa ${sessionName} reaberto com sucesso! Pedidos retornaram ao painel ativo.`);
-    return { success: true, message: `Caixa ${sessionName} reaberto com sucesso!` };
+    showToast(`🔓 Caixa ${sessionName} enviado para a aba "Caixas reabertos"! Pedidos separados dos atuais.`);
+    return { success: true, message: `Caixa ${sessionName} reaberto na aba Caixas reabertos!` };
+  };
+
+  const recloseReopenedCashSession = async (
+    sessionId: string,
+    password: string
+  ): Promise<{ success: boolean; message: string }> => {
+    if (password.trim() !== '8817') {
+      return { success: false, message: 'Senha incorreta! Digite a senha 8817 para fechar novamente o caixa.' };
+    }
+
+    const savedMeta = reopenedCashSessions.find((s) => s.id === sessionId);
+    const nameKey = sessionId.startsWith('nome:') ? sessionId.slice(5) : null;
+    const belongsToReopened = (o: Order) =>
+      Boolean(o.isReopened) &&
+      (o.reopenedSessionId === sessionId || (nameKey !== null && !o.reopenedSessionId && o.reopenedSessionName === nameKey));
+
+    const sessionOrders = orders.filter(belongsToReopened);
+    if (!savedMeta && sessionOrders.length === 0) {
+      return { success: false, message: 'Caixa reaberto não encontrado.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const closedBy = savedMeta?.closedBy || currentUser?.name || currentUser?.email || 'Administrador';
+    const closedAt = savedMeta?.closedAt || nowIso;
+    const sessionName = savedMeta?.name || sessionOrders[0]?.reopenedSessionName || 'Caixa Fechado';
+    const resolvedSessionId = savedMeta?.id || sessionOrders[0]?.reopenedSessionId || (sessionId.startsWith('nome:') ? `caixa-${Date.now()}` : sessionId);
+
+    const sessionOrderIds = new Set([
+      ...(savedMeta?.orderIds || []),
+      ...sessionOrders.map((o) => o.id),
+    ]);
+
+    let totalRevenue = 0;
+    let totalPaid = 0;
+    let totalPending = 0;
+    sessionOrders.forEach((o) => {
+      if (o.status === 'Cancelado') return;
+      totalRevenue += Number(o.total || 0);
+      const isOrderPaid = o.status === 'Pago' || o.status === 'Entregue' || o.status === 'Enviado';
+      const paid = o.paidAmount !== undefined ? o.paidAmount : (isOrderPaid ? o.total : 0);
+      const pending = o.remainingAmount !== undefined ? o.remainingAmount : (!isOrderPaid ? o.total : 0);
+      totalPaid += Number(paid || 0);
+      totalPending += Number(pending || 0);
+    });
+
+    const restoredClosedSession: CashRegisterSession = {
+      id: resolvedSessionId,
+      name: sessionName,
+      closedAt,
+      closedBy,
+      notes: savedMeta?.notes,
+      totalOrders: sessionOrders.length,
+      totalRevenue: Number(totalRevenue.toFixed(2)),
+      totalPaid: Number(totalPaid.toFixed(2)),
+      totalPending: Number(totalPending.toFixed(2)),
+      orderIds: sessionOrders.map((o) => o.id),
+    };
+
+    const operator = currentUser?.name || 'Administrador';
+    const updatedOrders = orders.map((o) => {
+      if (sessionOrderIds.has(o.id) || belongsToReopened(o)) {
+        return withHistory(
+          o,
+          {
+            ...o,
+            isClosed: true,
+            closedAt,
+            closedSessionId: resolvedSessionId,
+            closedSessionName: sessionName,
+            isReopened: false,
+            reopenedAt: undefined,
+            reopenedBy: undefined,
+            reopenedSessionId: undefined,
+            reopenedSessionName: undefined,
+          },
+          operator,
+          `Caixa re-fechado (${sessionName})`
+        );
+      }
+      return o;
+    });
+    const historyById = new Map(updatedOrders.map((o) => [o.id, o.history] as const));
+
+    setOrders(updatedOrders);
+    localStorage.setItem('peptide_orders', JSON.stringify(updatedOrders));
+
+    const updatedReopened = reopenedCashSessions.filter((s) => s.id !== sessionId && s.id !== resolvedSessionId);
+    setReopenedCashSessions(updatedReopened);
+    localStorage.setItem('peptide_reopened_sessions', JSON.stringify(updatedReopened));
+
+    const updatedClosedSessions = [
+      restoredClosedSession,
+      ...cashRegisterSessions.filter((s) => s.id !== resolvedSessionId && s.id !== sessionId),
+    ];
+    setCashRegisterSessions(updatedClosedSessions);
+    localStorage.setItem('peptide_cash_sessions', JSON.stringify(updatedClosedSessions));
+
+    try {
+      const supabase = getSupabaseClient();
+      if (supabase && isSupabaseConfigured()) {
+        const closedDbOrders = updatedOrders.filter((o) => sessionOrderIds.has(o.id) || belongsToReopened(o)).map(mapOrderToDB);
+        if (closedDbOrders.length > 0) {
+          await supabase.from('closed_orders').upsert(closedDbOrders);
+        }
+        await supabase.from('orders').delete().in('id', Array.from(sessionOrderIds));
+      }
+      for (const ordId of Array.from(sessionOrderIds)) {
+        await setDoc(
+          doc(db, 'orders', String(ordId)),
+          {
+            isClosed: true,
+            closedAt,
+            closedSessionId: resolvedSessionId,
+            closedSessionName: sessionName,
+            isReopened: false,
+            reopenedAt: null,
+            reopenedBy: null,
+            reopenedSessionId: null,
+            reopenedSessionName: null,
+            history: cleanUndefinedForFirestore(historyById.get(String(ordId)) || []),
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+      await setDoc(doc(db, 'settings', 'cash_sessions'), { sessions: updatedClosedSessions }, { merge: true }).catch(() => {});
+      await setDoc(doc(db, 'settings', 'reopened_sessions'), { sessions: updatedReopened }, { merge: true }).catch(() => {});
+    } catch (e) {
+      console.warn('Re-close session sync note:', e);
+    }
+
+    showToast(`🔒 Caixa ${sessionName} fechado novamente e retornado para Pedidos Fechados!`);
+    return { success: true, message: `Caixa ${sessionName} fechado novamente com sucesso!` };
   };
 
   const migrateClosedOrdersToSupabase = async (): Promise<{ success: boolean; message: string }> => {
@@ -5145,9 +5409,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearAllFinances,
         refreshSalesData,
         cashRegisterSessions,
+        reopenedCashSessions,
         closeCashRegister,
         reopenOrderInActiveSession,
         reopenEntireCashSession,
+        recloseReopenedCashSession,
         migrateClosedOrdersToSupabase,
         clearClosedOrderManually,
         moveOrderToClosedSession,

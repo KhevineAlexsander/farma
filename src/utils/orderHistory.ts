@@ -38,8 +38,8 @@ const formatAddress = (o: Order) => {
     .join(' - ') || EMPTY;
 };
 
-// Notes carry machine tags ([CAIXA_FECHADO:...], [ADICIONAL:...]) that must not show up as user edits.
-const stripTags = (v: unknown) => formatText(String(v ?? '').replace(/\[(CAIXA_FECHADO|ADICIONAL):[^\]]*\]/g, ''));
+// Notes carry machine tags ([CAIXA_FECHADO:...], [CAIXA_REABERTO:...], [ADICIONAL:...]) that must not show up as user edits.
+const stripTags = (v: unknown) => formatText(String(v ?? '').replace(/\[(CAIXA_FECHADO|CAIXA_REABERTO|ADICIONAL):[^\]]*\]/g, ''));
 
 const TRACKED: { label: string; read: (o: Order) => string }[] = [
   { label: 'Status', read: (o) => formatText(o.status) },
@@ -64,6 +64,8 @@ const TRACKED: { label: string; read: (o: Order) => string }[] = [
   { label: 'Cobranças enviadas', read: (o) => formatText(o.remindersCount ?? 0) },
   { label: 'Caixa fechado', read: (o) => formatBool(o.isClosed) },
   { label: 'Caixa', read: (o) => formatText(o.closedSessionName) },
+  { label: 'Caixa reaberto', read: (o) => formatBool(o.isReopened) },
+  { label: 'Sessão reaberta', read: (o) => formatText(o.reopenedSessionName) },
 ];
 
 /** Field-by-field differences between two versions of the same order. */

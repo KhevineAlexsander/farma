@@ -147,6 +147,17 @@ export const mapOrderToDB = (o: Order) => {
     finalNotes = finalNotes.replace(/\[CAIXA_FECHADO:[^\]]+\]/g, '').trim();
   }
 
+  if (o.isReopened && o.reopenedSessionId) {
+    const reopenTag = `[CAIXA_REABERTO:${o.reopenedSessionId}|${o.reopenedAt || ''}|${o.reopenedSessionName || ''}|${o.reopenedBy || ''}]`;
+    if (!finalNotes.includes('[CAIXA_REABERTO:')) {
+      finalNotes = finalNotes ? `${finalNotes} ${reopenTag}` : reopenTag;
+    } else {
+      finalNotes = finalNotes.replace(/\[CAIXA_REABERTO:[^\]]+\]/g, reopenTag);
+    }
+  } else if (!o.isReopened && finalNotes.includes('[CAIXA_REABERTO:')) {
+    finalNotes = finalNotes.replace(/\[CAIXA_REABERTO:[^\]]+\]/g, '').trim();
+  }
+
   // Encode additionalAmount in notes tag if present
   if (o.additionalAmount !== undefined && o.additionalAmount > 0) {
     const addTag = `[ADICIONAL:${o.additionalAmount}]`;
@@ -241,6 +252,16 @@ export const mapDBToOrder = (d: any): Order => {
       if (match[3]) o.closedSessionName = match[3];
     }
 
+    // Parse reopened cash session tag if present
+    const reopenMatch = d.notes.match(/\[CAIXA_REABERTO:([^|]+)\|([^|]*)\|([^|]*)\|([^\]]*)\]/);
+    if (reopenMatch) {
+      o.isReopened = true;
+      o.reopenedSessionId = reopenMatch[1];
+      if (reopenMatch[2]) o.reopenedAt = reopenMatch[2];
+      if (reopenMatch[3]) o.reopenedSessionName = reopenMatch[3];
+      if (reopenMatch[4]) o.reopenedBy = reopenMatch[4];
+    }
+
     // Parse additionalAmount tag if present
     const addMatch = d.notes.match(/\[ADICIONAL:([^\]]+)\]/);
     if (addMatch && !isNaN(Number(addMatch[1]))) {
@@ -264,6 +285,22 @@ export const mapDBToOrder = (d: any): Order => {
   }
   if (d.closed_session_name || d.closedSessionName) {
     o.closedSessionName = d.closed_session_name || d.closedSessionName;
+  }
+
+  if (d.is_reopened !== undefined || d.isReopened !== undefined) {
+    o.isReopened = Boolean(d.is_reopened ?? d.isReopened);
+  }
+  if (d.reopened_at || d.reopenedAt) {
+    o.reopenedAt = d.reopened_at || d.reopenedAt;
+  }
+  if (d.reopened_by || d.reopenedBy) {
+    o.reopenedBy = d.reopened_by || d.reopenedBy;
+  }
+  if (d.reopened_session_id || d.reopenedSessionId) {
+    o.reopenedSessionId = d.reopened_session_id || d.reopenedSessionId;
+  }
+  if (d.reopened_session_name || d.reopenedSessionName) {
+    o.reopenedSessionName = d.reopened_session_name || d.reopenedSessionName;
   }
 
   return o;

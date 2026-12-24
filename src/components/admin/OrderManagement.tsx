@@ -1035,9 +1035,9 @@ Aguardamos o envio do comprovante para baixa no sistema. Obrigado!`;
     return Array.from(map.values()).sort();
   }, [products, orders]);
 
-  // Active orders in the current open register period
+  // Active orders in the current open register period (excluding closed and reopened sessions)
   const activeOrders = useMemo(() => {
-    return orders.filter((o) => !o.isClosed && !o.closedAt);
+    return orders.filter((o) => !o.isClosed && !o.closedAt && !o.isReopened);
   }, [orders]);
 
   const closedOrdersCount = useMemo(() => {

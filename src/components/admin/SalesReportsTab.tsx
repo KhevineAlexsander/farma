@@ -168,9 +168,9 @@ export const SalesReportsTab: React.FC<SalesReportsTabProps> = ({ onOpenEditOrde
   const [whatsAppTopProductsLimit, setWhatsAppTopProductsLimit] = useState<number>(0); // 0 = Todos os produtos vendidos
   const [copiedSummary, setCopiedSummary] = useState(false);
 
-  // Active / open period orders only (excluding closed cashier orders)
+  // Active / open period orders only (excluding closed and reopened cashier sessions)
   const activeOrders = useMemo(() => {
-    return orders.filter((o) => !o.isClosed && !o.closedAt);
+    return orders.filter((o) => !o.isClosed && !o.closedAt && !o.isReopened);
   }, [orders]);
 
   // Period statistics before status filter (to display exact counts of pending vs confirmed in the time window)

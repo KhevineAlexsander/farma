@@ -40,7 +40,16 @@
         "remainingAmount": { "type": "number" },
         "dueDate": { "type": "string" },
         "lastReminderSentAt": { "type": "string" },
-        "remindersCount": { "type": "number" }
+        "remindersCount": { "type": "number" },
+        "isClosed": { "type": "boolean" },
+        "closedAt": { "type": "string" },
+        "closedSessionId": { "type": "string" },
+        "closedSessionName": { "type": "string" },
+        "isReopened": { "type": "boolean" },
+        "reopenedAt": { "type": "string" },
+        "reopenedBy": { "type": "string" },
+        "reopenedSessionId": { "type": "string" },
+        "reopenedSessionName": { "type": "string" }
       },
       "required": ["orderNumber", "total", "status"]
     },

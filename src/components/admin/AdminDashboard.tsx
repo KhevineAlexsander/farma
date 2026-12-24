@@ -26,12 +26,14 @@ import {
   X,
   Store,
   Archive,
+  FolderOpen,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { DnaLogo } from '../DnaLogo';
 import { ProductManagement } from './ProductManagement';
 import { OrderManagement } from './OrderManagement';
 import { ClosedOrdersTab } from './ClosedOrdersTab';
+import { ReopenedOrdersTab } from './ReopenedOrdersTab';
 import { FinancialManagement } from './FinancialManagement';
 import { EmployeeManagement } from './EmployeeManagement';
 import { StoreSettingsTab } from './StoreSettingsTab';
@@ -82,8 +84,9 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const pendingOrdersCount = orders.filter((o) => !o.isClosed && !o.closedAt && o.status === 'Pendente').length;
+  const pendingOrdersCount = orders.filter((o) => !o.isClosed && !o.closedAt && !o.isReopened && o.status === 'Pendente').length;
   const closedOrdersCount = orders.filter((o) => Boolean(o.isClosed || o.closedAt)).length;
+  const reopenedOrdersCount = orders.filter((o) => Boolean(o.isReopened && !o.isClosed && !o.closedAt)).length;
   const pendingProductRequestsCount = (productRequests || []).filter((r) => r.status === 'Pendente').length;
   const isMasterAdmin = currentUser?.isMaster || currentUser?.email?.toLowerCase().trim() === 'khevineoliveira@gmail.com';
 
@@ -132,6 +135,13 @@ export const AdminDashboard: React.FC = () => {
       visible: permissions.canManageClosedOrders ?? permissions.canManageOrders,
     },
     {
+      id: 'reopened_orders' as const,
+      label: 'Caixas reabertos',
+      icon: FolderOpen,
+      badge: reopenedOrdersCount > 0 ? `${reopenedOrdersCount}` : null,
+      visible: permissions.canManageClosedOrders ?? permissions.canManageOrders,
+    },
+    {
       id: 'products' as const,
       label: 'Produtos & Ofertas',
       icon: Package,
@@ -177,7 +187,7 @@ export const AdminDashboard: React.FC = () => {
 
   const visibleTabs = allTabs.filter((t) => t.visible);
 
-  const [activeTab, setActiveTab] = useState<'finances' | 'products' | 'orders' | 'closed_orders' | 'employees' | 'settings' | 'coupons' | 'reports'>(() => {
+  const [activeTab, setActiveTab] = useState<'finances' | 'products' | 'orders' | 'closed_orders' | 'reopened_orders' | 'employees' | 'settings' | 'coupons' | 'reports'>(() => {
     return (visibleTabs[0]?.id as any) || 'orders';
   });
   const [targetEditingOrderId, setTargetEditingOrderId] = useState<string | null>(null);
@@ -414,7 +424,16 @@ export const AdminDashboard: React.FC = () => {
               />
             )}
             {activeTab === 'closed_orders' && (permissions.canManageClosedOrders ?? permissions.canManageOrders) && (
-              <ClosedOrdersTab onReturnToOrders={() => setActiveTab('orders')} />
+              <ClosedOrdersTab
+                onReturnToOrders={() => setActiveTab('orders')}
+                onNavigateToReopenedOrders={() => setActiveTab('reopened_orders')}
+              />
+            )}
+            {activeTab === 'reopened_orders' && (permissions.canManageClosedOrders ?? permissions.canManageOrders) && (
+              <ReopenedOrdersTab
+                onReturnToClosedOrders={() => setActiveTab('closed_orders')}
+                onReturnToOrders={() => setActiveTab('orders')}
+              />
             )}
             {activeTab === 'products' && permissions.canManageProducts && <ProductManagement />}
             {activeTab === 'reports' && permissions.canManageReports && (
